@@ -52,6 +52,9 @@
 #define FMT_W1Z5Y5X5    0x0B
 #define FMT_W8Z8Y8X8    0x0C
 #define FMT_DXT1        0x0F
+#define FMT_DXT3        0x10
+#define TXO_MACRO_TILE  (1u << 2)
+#define DXTC_SWIZZLE    (1u << 21)      /* R400_DXTC_SWIZZLE_ENABLE, filter1 */
 #define FMT_VYUY422     0x14
 #define FMT_YVYU422     0x15
 #define FMT_16F4        0x1A
@@ -89,16 +92,23 @@ static void check_true(const char *what, int cond)
     }
 }
 
-static void decode(R5xxTexSampler *s, uint32_t offset, uint32_t f0, uint32_t f1,
-                   uint32_t filter0)
+static void decode1(R5xxTexSampler *s, uint32_t offset, uint32_t f0, uint32_t f1,
+                    uint32_t filter0, uint32_t filter1)
 {
-    R5xxTexRegs tr = { .filter0 = filter0, .format0 = f0, .format1 = f1, .offset = offset };
+    R5xxTexRegs tr = { .filter0 = filter0, .filter1 = filter1, .format0 = f0, .format1 = f1,
+                       .offset = offset };
     char err[128];
 
     if (!r5xx_tex_decode(&tr, true, s, err, sizeof(err))) {
         printf("FAIL decode: %s\n", err);
         failures++;
     }
+}
+
+static void decode(R5xxTexSampler *s, uint32_t offset, uint32_t f0, uint32_t f1,
+                   uint32_t filter0)
+{
+    decode1(s, offset, f0, f1, filter0, 0);
 }
 
 /* write bpp bytes at texel (x, y) of level/layer of s */
@@ -205,21 +215,48 @@ static void test_formats(void)
         v = fetch(&s, 0, 0, 0, 0);
         check("32F", &v, 0.75f, 0.0f, 0.0f, 1.0f, 0.0f);
     }
-    {   /* DXT1, c0 > c1 (four colors): red, blue and the two blends */
+    {   /*
+         * DXT1, c0 > c1 (four colors): red, blue and the two blends.  The
+         * channel order the TX unit gives DXT texels depends on
+         * R400_DXTC_SWIZZLE_ENABLE: with it B, G, R, A (Mesa sets it and
+         * swaps X and Z in its swizzle), without it A, B, G, R (Apple's
+         * driver, which programs the reversed swizzle).  Both drivers'
+         * register settings must give red, blue and the blends.
+         */
+        static const struct { const char *drv; uint32_t swz, filter1; } drv[] = {
+            { "Apple", F1_SWZ(SEL_W, SEL_Z, SEL_Y, SEL_X), 0 },
+            { "Mesa", F1_SWZ(SEL_Z, SEL_Y, SEL_X, SEL_W), DXTC_SWIZZLE },
+        };
         uint8_t blk[8] = { 0x00, 0xf8, 0x1f, 0x00,             /* c0 = red, c1 = blue */
                            0xe4, 0x00, 0x00, 0x00 };            /* row 0: idx 0 1 2 3 */
+        char name[64];
+        unsigned d;
+        for (d = 0; d < 2; d++) {
+            decode1(&s, 0x10000, F0_W(4) | F0_H(4), F1_FMT(FMT_DXT1) | drv[d].swz, FL_NEAREST,
+                    drv[d].filter1);
+            memcpy(mem + 0x10000, blk, 8);
+            v = fetch(&s, 0, 0, 0, 0);
+            snprintf(name, sizeof(name), "DXT1 (%s) c0", drv[d].drv);
+            check(name, &v, 1, 0, 0, 1, 1e-6f);
+            v = fetch(&s, 0, 0, 1, 0);
+            snprintf(name, sizeof(name), "DXT1 (%s) c1", drv[d].drv);
+            check(name, &v, 0, 0, 1, 1, 1e-6f);
+            v = fetch(&s, 0, 0, 2, 0);
+            snprintf(name, sizeof(name), "DXT1 (%s) 2/3 c0 + 1/3 c1", drv[d].drv);
+            check(name, &v, 2 / 3.f, 0, 1 / 3.f, 1, 1e-6f);
+            v = fetch(&s, 0, 0, 3, 0);
+            snprintf(name, sizeof(name), "DXT1 (%s) 1/3 c0 + 2/3 c1", drv[d].drv);
+            check(name, &v, 1 / 3.f, 0, 2 / 3.f, 1, 1e-6f);
+            v = fetch(&s, 0, 0, 0, 1);
+            snprintf(name, sizeof(name), "DXT1 (%s) row 1 (index 0)", drv[d].drv);
+            check(name, &v, 1, 0, 0, 1, 1e-6f);
+        }
+        /* the order itself: without DXTC_SWIZZLE, X Y Z W = A B G R */
         decode(&s, 0x10000, F0_W(4) | F0_H(4), F1_FMT(FMT_DXT1) | IDENT, FL_NEAREST);
-        memcpy(mem + 0x10000, blk, 8);
         v = fetch(&s, 0, 0, 0, 0);
-        check("DXT1 c0", &v, 1, 0, 0, 1, 1e-6f);
+        check("DXT1 channel order without DXTC_SWIZZLE (A B G R)", &v, 1, 0, 0, 1, 1e-6f);
         v = fetch(&s, 0, 0, 1, 0);
-        check("DXT1 c1", &v, 0, 0, 1, 1, 1e-6f);
-        v = fetch(&s, 0, 0, 2, 0);
-        check("DXT1 2/3 c0 + 1/3 c1", &v, 2 / 3.f, 0, 1 / 3.f, 1, 1e-6f);
-        v = fetch(&s, 0, 0, 3, 0);
-        check("DXT1 1/3 c0 + 2/3 c1", &v, 1 / 3.f, 0, 2 / 3.f, 1, 1e-6f);
-        v = fetch(&s, 0, 0, 0, 1);
-        check("DXT1 row 1 (index 0)", &v, 1, 0, 0, 1, 1e-6f);
+        check("DXT1 channel order without DXTC_SWIZZLE (A B G R), blue", &v, 1, 1, 0, 0, 1e-6f);
     }
     {   /*
          * Y'CbCr 4:2:2 with YUV_TO_RGB, as Apple's driver programs it:
@@ -304,6 +341,84 @@ static void test_layout(void)
         v = fetch(&s, l, 0, w - 1, w - 1);
         snprintf(name, sizeof(name), "mip level %u", l);
         check(name, &v, 0, l * 80 / 255.f, 0, 1, 1e-6f);
+    }
+}
+
+/*
+ * Macro-tiled DXT3, as Apple's driver lays it out (Redline's 1024x1024 sky
+ * textures, read back from the guest's VRAM and checked byte for byte
+ * against the game's data): each 16-byte block is one "pixel" of a 128 bpp
+ * surface, in 2 KiB macro tiles of 16 x 8 blocks (8 rows of 256 bytes),
+ * left to right along a tile row of pitch * 8 bytes.  The mip levels
+ * follow each other; a level narrower than 16 blocks or shorter than 8 is
+ * linear with a 32-byte aligned pitch.  The blocks are placed here with
+ * that layout written out, not with r5xx_tex.c's functions.
+ */
+static uint16_t dxt_block_color(uint32_t bx, uint32_t by)
+{
+    return (uint16_t)(((bx % 32) << 11) | ((by % 64) << 5) | ((bx / 32 + 8 * (by / 64)) % 32));
+}
+
+static void put_dxt3_block(uint32_t addr, uint16_t c0)
+{
+    uint8_t blk[16];
+
+    memset(blk, 0xff, 8);                       /* alpha: all 15 */
+    blk[8] = c0 & 0xff;
+    blk[9] = c0 >> 8;
+    blk[10] = blk[11] = 0;                      /* c1 = black */
+    memset(blk + 12, 0, 4);                     /* every index 0: c0 */
+    memcpy(mem + addr, blk, 16);
+}
+
+static void test_dxt3_macro_tiled(void)
+{
+    /* level offsets of a 1024x1024 DXT3 chain (blocks 256, 128, ... 1) */
+    static const struct { uint32_t level, off, wb, macro, pitch; } lv[] = {
+        { 0, 0x000000, 256, 1, 4096 },
+        { 1, 0x100000, 128, 1, 2048 },
+        { 4, 0x154000,  16, 1,  256 },
+        { 5, 0x155000,   8, 0,  128 },
+        { 7, 0x155500,   2, 0,   32 },
+    };
+    static const uint32_t pts[][2] = {
+        { 0, 0 }, { 15, 7 }, { 16, 0 }, { 0, 8 }, { 17, 9 }, { 31, 15 },
+        { 100, 200 }, { 255, 255 }, { 127, 127 }, { 7, 7 }, { 1, 1 },
+    };
+    const uint32_t base = 0x100000;
+    R5xxTexSampler s;
+    char name[96];
+    unsigned i, j;
+
+    /* Apple's registers: no DXTC_SWIZZLE, the reversed swizzle */
+    decode(&s, base | TXO_MACRO_TILE, F0_W(1024) | F0_H(1024) | F0_LEVELS(11),
+           F1_FMT(FMT_DXT3) | F1_SWZ(SEL_W, SEL_Z, SEL_Y, SEL_X), FL_NEAREST | FL_MIP_NEAREST);
+    for (i = 0; i < sizeof(lv) / sizeof(lv[0]); i++) {
+        R5xxSurfaceLayout l;
+        r5xx_tex_level_layout(&s, lv[i].level, 0, &l);
+        snprintf(name, sizeof(name), "DXT3 macro: level %u at +0x%x, pitch %u",
+                 lv[i].level, lv[i].off, lv[i].pitch);
+        check_true(name, l.gpu_addr == base + lv[i].off && l.pitch_bytes == lv[i].pitch);
+        for (j = 0; j < sizeof(pts) / sizeof(pts[0]); j++) {
+            uint32_t bx = pts[j][0], by = pts[j][1], o;
+            uint16_t c;
+            r5xx_vec4 v;
+            if (bx >= lv[i].wb || by >= lv[i].wb) {
+                continue;
+            }
+            if (lv[i].macro) {
+                o = (by / 8) * lv[i].pitch * 8 + (bx / 16) * 2048 + (by % 8) * 256 + (bx % 16) * 16;
+            } else {
+                o = by * lv[i].pitch + bx * 16;
+            }
+            c = dxt_block_color(bx, by) | 1;    /* never 0: unlike an empty block */
+            put_dxt3_block(base + lv[i].off + o, c);
+            v = fetch(&s, lv[i].level, 0, (int)(4 * bx + 2), (int)(4 * by + 1));
+            snprintf(name, sizeof(name), "DXT3 macro: level %u block (%u,%u)",
+                     lv[i].level, bx, by);
+            check(name, &v, (c >> 11) / 31.f, ((c >> 5) & 63) / 63.f, (c & 31) / 31.f, 1,
+                  1e-6f);
+        }
     }
 }
 
@@ -437,6 +552,7 @@ int main(void)
     r5xx_flatmem_init(&fm, mem, MEM_SIZE, 0);
     test_formats();
     test_layout();
+    test_dxt3_macro_tiled();
     test_sampling();
     test_row_run();
     printf("tex_test: %d checks passed, %d failed\n", checks - failures, failures);

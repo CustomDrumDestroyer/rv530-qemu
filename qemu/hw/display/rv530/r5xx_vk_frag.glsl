@@ -255,6 +255,88 @@ vec4 unpack_yuv(uint si, uint w, uint sx)
     return vec4(cv, cy, cu, a);
 }
 
+/* DXT blocks (r5xx_tex.c rgb565_to_f, dxt_color_block, dxt5_alpha_block),
+ * operation for operation.  w0, w1: the 8-byte color block, little-endian. */
+vec3 rgb565_to_f(uint c)
+{
+    return vec3(float((c >> 11) & 31u) / 31.0, float((c >> 5) & 63u) / 63.0,
+                float(c & 31u) / 31.0);
+}
+
+vec4 dxt_color_block(uint w0, uint w1, uint sx, uint sy, bool dxt1_mode)
+{
+    uint c0 = w0 & 0xffffu, c1 = w0 >> 16;
+    uint idx = (w1 >> (8u * sy + 2u * sx)) & 3u;
+    vec3 a = rgb565_to_f(c0), b = rgb565_to_f(c1);
+    bool four = !dxt1_mode || c0 > c1;
+    precise vec3 v;
+    if (idx == 0u) return vec4(a, 1.0);
+    if (idx == 1u) return vec4(b, 1.0);
+    if (idx == 2u) {
+        if (four) {
+            precise vec3 t = 2.0 * a + b;
+            v = t / 3.0;
+        } else {
+            precise vec3 t = a + b;
+            v = t / 2.0;
+        }
+        return vec4(v, 1.0);
+    }
+    if (!four) return vec4(0.0);
+    precise vec3 t = a + 2.0 * b;
+    v = t / 3.0;
+    return vec4(v, 1.0);
+}
+
+/* the alpha block: bytes 0, 1 are a0, a1, bytes 2-7 the 3-bit indices */
+float dxt5_alpha_block(uint w0, uint w1, uint sx, uint sy)
+{
+    uint a0 = w0 & 255u, a1 = (w0 >> 8) & 255u;
+    uint lo = (w0 >> 16) | (w1 << 16), hi = w1 >> 16;     /* index bits 0-31, 32-47 */
+    uint sh = 3u * (sy * 4u + sx), idx;
+    if (sh <= 29u) idx = (lo >> sh) & 7u;
+    else if (sh >= 32u) idx = (hi >> (sh - 32u)) & 7u;
+    else idx = ((lo >> sh) | (hi << (32u - sh))) & 7u;
+    if (idx == 0u) return float(a0) / 255.0;
+    if (idx == 1u) return float(a1) / 255.0;
+    if (a0 > a1) return float((8u - idx) * a0 + (idx - 1u) * a1) / (7.0 * 255.0);
+    if (idx == 6u) return 0.0;
+    if (idx == 7u) return 1.0;
+    return float((6u - idx) * a0 + (idx - 1u) * a1) / (5.0 * 255.0);
+}
+
+/* A DXT texel: the block holding (x, y), addressed in blocks (bpp is the
+ * block size), decoded to R, G, B, A, then put in the order the TX unit
+ * gives it (r5xx_tex.c apply_swizzle): A, B, G, R, or with
+ * DXTC_SWIZZLE B, G, R, A. */
+vec4 fetch_dxt(uint si, uint level, int z, uint x, uint y, uint kind)
+{
+    uint bpp = D.samp[si].bpp;
+    uint addr = D.samp[si].base + D.samp[si].level_offset[level] +
+                uint(z) * D.samp[si].level_layer[level] +
+                surf_offset(D.samp[si].level_pitch[level], bpp, D.samp[si].level_tiling[level],
+                            D.samp[si].micro_mode, x >> 2, y >> 2);
+    bool g = (D.samp[si].flags & RVK_SF_GART) != 0u;
+    uint endian = (D.samp[si].flags >> RVK_SF_ENDIAN_SHIFT) & 3u;
+    uint sx = x & 3u, sy = y & 3u;
+    uvec4 w = uvec4(0u);
+    for (uint i = 0u; i < bpp / 4u; i++) w[i] = endian_swap(endian, rd32_tex(g, addr + 4u * i));
+    vec4 raw;
+    if (kind == RVK_FK_DXT1) {
+        raw = dxt_color_block(w.x, w.y, sx, sy, true);
+    } else {
+        raw = dxt_color_block(w.z, w.w, sx, sy, false);
+        raw.w = kind == RVK_FK_DXT3
+              ? float((((w[sy >> 1] >> (16u * (sy & 1u))) & 0xffffu) >> (4u * sx)) & 15u) / 15.0
+              : dxt5_alpha_block(w.x, w.y, sx, sy);
+    }
+    if ((D.samp[si].flags & RVK_SF_GAMMA) != 0u) {
+        for (int i = 0; i < 3; i++) if (raw[i] > 0.0) raw[i] = srgb_to_linear(raw[i]);
+    }
+    raw = (D.samp[si].flags & RVK_SF_DXTC_SWIZZLE) != 0u ? raw.bgra : raw.abgr;
+    return apply_swizzle(si, raw);
+}
+
 vec4 fetch_texel(uint si, uint level, int z, int x, int y)
 {
     uint lw = minify(D.samp[si].width, level), lh = minify(D.samp[si].height, level);
@@ -263,6 +345,9 @@ vec4 fetch_texel(uint si, uint level, int z, int x, int y)
     y = clamp(y, 0, int(lh) - 1);
     z = clamp(z, 0, int(ld) - 1);
     uint bpp = D.samp[si].bpp, kind = D.samp[si].fmt & 15u;
+    if (kind >= RVK_FK_DXT1 && kind <= RVK_FK_DXT5) {
+        return fetch_dxt(si, level, z, uint(x), uint(y), kind);
+    }
     /* 422: the dword holding the texel pair */
     uint px = kind == RVK_FK_YUV422 ? uint(x) & ~1u : uint(x);
     uint addr = D.samp[si].base + D.samp[si].level_offset[level] +
@@ -775,6 +860,26 @@ bool pixel_visible(int x, int y)
     return ((MISC(RVK_M_CLIP_RULE) >> code) & 1u) != 0u;
 }
 
+/* r5xx_raster.c apply_fog, LINEAR and CONSTANT (EXP/EXP2 stay on the CPU
+ * path): the fog color blended into RGB by the factor, alpha unchanged */
+float fog_clamp(float v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
+vec4 apply_fog(float fogc, vec4 c)
+{
+    precise float f;
+    if (MISC(RVK_M_FOG_MODE) == 0u) {
+        precise float t = (fogc - MISCF(RVK_M_FOG_OFFSET)) * MISCF(RVK_M_FOG_SCALE);
+        f = 1.0 - fog_clamp(t);
+    } else {
+        f = MISCF(RVK_M_FOG_FACTOR);
+    }
+    f = fog_clamp(f);
+    vec3 fc = vec3(MISCF(RVK_M_FOG_R), MISCF(RVK_M_FOG_G), MISCF(RVK_M_FOG_B));
+    precise vec3 a = f * c.rgb;
+    precise vec3 b = (1.0 - f) * fc;
+    precise vec3 rgb = a + b;
+    return vec4(rgb, c.a);
+}
+
 void main()
 {
     for (int i = 0; i < 4; i++) us_out[i] = vec4(0.0);
@@ -782,6 +887,11 @@ void main()
     us_depth_written = false;
     us_killed = false;
     us_run();
+    if (MISC(RVK_M_FOG_EN) != 0u) {
+        /* the fog coordinate: the alpha of the input the RS setup gave it (GB_SELECT 0-3: vertex colour n) */
+        float fogc = us_input(int(min(MISC(RVK_M_FOG_SEL), uint(RVK_MAX_INPUTS - 1)))).w;
+        for (int i = 0; i < 4; i++) us_out[i] = apply_fog(fogc, us_out[i]);
+    }
 
     int px = int(gl_FragCoord.x), py = int(gl_FragCoord.y);
     bool live = !gl_HelperInvocation && !us_killed && pixel_visible(px, py);
@@ -789,7 +899,18 @@ void main()
     bool front = v_misc.y != 0u;
 
     beginInvocationInterlockARB();
-    if (live) {
+    if (live && MISC(RVK_M_AA_RESOLVE) != 0u) {
+        /* AA resolve (r5xx_raster.c shade_pixel): the pixel of color
+         * buffer 0 copied to the resolve target in cb[1], as it is */
+        Surf src = D.cb[0], dst = D.cb[1];
+        uint sa = surf_addr(src, uint(px), uint(py)), da = surf_addr(dst, uint(px), uint(py));
+        bool sg = (src.flags & RVK_CF_GART) != 0u, dg = (dst.flags & RVK_CF_GART) != 0u;
+        if (src.bpp >= 4u) {
+            for (uint i = 0u; i < src.bpp / 4u; i++) wr32(dg, da + 4u * i, rd32(sg, sa + 4u * i));
+        } else {
+            wrn(dg, da, src.bpp, rdn(sg, sa, src.bpp));
+        }
+    } else if (live) {
         bool ok = true;
         if (MISC(RVK_M_ALPHA_TEST) != 0u &&
             !alpha_compare(MISC(RVK_M_ALPHA_FUNC), us_out[0].w, MISCF(RVK_M_ALPHA_REF))) ok = false;

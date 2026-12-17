@@ -38,6 +38,16 @@ static const RvkMem vram_only = { .fb_start = 0, .vram_size = VRAM_SIZE };
 
 /* ---- helpers ----------------------------------------------------- */
 
+/* deferred completion (scenario_async): run_and_compare kicks the batch,
+ * waits for the fence worker's callback and finishes it, instead of
+ * flushing */
+static bool use_kick;
+static volatile int done_calls;
+static void done_cb(void *opaque)
+{
+    __atomic_add_fetch(&done_calls, 1, __ATOMIC_SEQ_CST);
+}
+
 static uint32_t rng = 12345;
 static uint32_t rnd(void)
 {
@@ -236,7 +246,28 @@ static void run_and_compare(const char *name, uint32_t off, uint32_t len,
         free(draw);
         return;
     }
-    r5xx_vk_flush(vk);
+    if (use_kick) {
+        int before = done_calls, spins = 0;
+        struct timespec nap = { 0, 100000 };
+        if (!r5xx_vk_kick(vk) || !r5xx_vk_inflight(vk) || r5xx_vk_pending(vk) == false) {
+            printf("FAIL [%s] kick: no batch in flight\n", name);
+            failures++;
+        }
+        while (done_calls == before && spins++ < 20000) {
+            nanosleep(&nap, NULL);
+        }
+        if (done_calls == before || !r5xx_vk_batch_done(vk)) {
+            printf("FAIL [%s] the fence worker did not report the batch done\n", name);
+            failures++;
+        }
+        r5xx_vk_finish(vk);
+        if (r5xx_vk_inflight(vk)) {
+            printf("FAIL [%s] still in flight after finish\n", name);
+            failures++;
+        }
+    } else {
+        r5xx_vk_flush(vk);
+    }
     clock_gettime(CLOCK_MONOTONIC, &ts2);
     cpu_ms = (ts1.tv_sec - ts0.tv_sec) * 1e3 + (ts1.tv_nsec - ts0.tv_nsec) / 1e6;
     gpu_ms = (ts2.tv_sec - ts1.tv_sec) * 1e3 + (ts2.tv_nsec - ts1.tv_nsec) / 1e6;
@@ -496,6 +527,146 @@ static void scenario_poly_offset(void)
     po_case("pull", false, -1.0f * 12, -1.0f * 2);
     po_case("pull", true, -1.0f * 12, -1.0f * 4);
     po_case("units only", false, 0, -2.0f * 2);
+}
+
+/*
+ * Fog as Apple's driver sets it for Redline: FG_FOG_BLEND linear, the
+ * vertex program's fog factor in the alpha of input 0 or 1 (GB_SELECT),
+ * GA_FOG_SCALE -1 and GA_FOG_OFFSET 1 (so the blend factor is the
+ * coordinate), and a 10-bit fog color.  Also the CONSTANT mode.
+ */
+static void fog_case(const char *name, uint32_t sel, uint32_t mode, float scale, float offset)
+{
+    float sc = scale, of = offset;
+    int y;
+
+    raster_defaults();
+    tex_used = 0;
+    fill_random(RT_OFF, RT_W * RT_H * 4);
+    load_prog(prog_color, 1);
+    R.regs.fg_fog_blend = 1u | (mode << 1);
+    memcpy(&R.regs.ga_fog_scale, &sc, 4);
+    memcpy(&R.regs.ga_fog_offset, &of, 4);
+    R.regs.fg_fog_factor = 0x155;                       /* 1/3 for CONSTANT */
+    R.regs.fg_fog_color_r = 0x1fd;
+    R.regs.fg_fog_color_g = 0x199;
+    R.regs.fg_fog_color_b = 0x199;
+    R.regs.gb_select = sel;
+    ntris = 0;
+    /* strips whose fog coordinate (alpha) runs 0..1 across, past both ends
+     * on the last strip (the clamp) */
+    for (y = 0; y < 4; y++) {
+        float y0 = 8.0f + 60.0f * y, y1 = y0 + 52.0f;
+        float lo = y == 3 ? -0.4f : 0.0f, hi = y == 3 ? 1.3f : 1.0f;
+        r5xx_vec4 c0 = r5xx_vec4_make(0.9f, 0.2f + 0.2f * y, 0.1f, lo);
+        r5xx_vec4 c1 = r5xx_vec4_make(0.1f, 0.7f, 0.95f - 0.2f * y, hi);
+        r5xx_vec4 t0 = r5xx_vec4_make(0, 0, 0, hi), t1 = r5xx_vec4_make(0, 0, 0, lo);
+        R5xxVertex a = vtx(5.3f, y0, 0.5f, 1, c0, t0), b = vtx(250.7f, y0, 0.5f, 1, c1, t1);
+        R5xxVertex c = vtx(250.7f, y1, 0.5f, 1, c1, t1), d = vtx(5.3f, y1, 0.5f, 1, c0, t0);
+        add_tri(a, b, c);
+        add_tri(a, c, d);
+    }
+    run_and_compare(name, RT_OFF, RT_W * RT_H * 4, 1, 0);
+}
+
+static void scenario_fog(void)
+{
+    fog_case("fog linear, input 0 alpha (Apple)", 0, 0, -1.0f, 1.0f);
+    fog_case("fog linear, input 1 alpha", 1, 0, -1.0f, 1.0f);
+    fog_case("fog linear, scale 2.5 offset 0.2", 0, 0, 2.5f, 0.2f);
+    fog_case("fog constant factor", 0, 3, 0, 0);
+}
+
+/*
+ * DXT on the GPU against the CPU path, with random blocks (every index,
+ * both DXT1 color modes, every DXT5 alpha mode): Apple's registers (no
+ * DXTC_SWIZZLE, the reversed swizzle, macro-tiled, as Redline's textures in
+ * 10.6.8: TX_FORMAT1 0x53010 for DXT3) and Mesa's (DXTC_SWIZZLE, X and Z
+ * swapped, linear), nearest and bilinear.
+ */
+#define SWZ(r, g, b, a) (((uint32_t)(a) << 9) | ((uint32_t)(r) << 12) | \
+                         ((uint32_t)(g) << 15) | ((uint32_t)(b) << 18))
+static void dxt_case(const char *name, uint32_t fmt, bool apple, bool bilinear)
+{
+    const uint32_t f0 = 127u | (127u << 11);                   /* 128 x 128, one level */
+    const uint32_t filt = bilinear ? (2u << 9) | (2u << 11) : (1u << 9) | (1u << 11);
+    uint32_t f1 = fmt | (apple ? SWZ(3, 2, 1, 0) : SWZ(2, 1, 0, 3));
+
+    raster_defaults();
+    tex_used = 0;
+    fill_random(RT_OFF, RT_W * RT_H * 4);
+    fill_random(TEX_OFF, 1 << 16);
+    set_tex(0, TEX_OFF | (apple ? 4u : 0u), f0, f1, 0, filt, apple ? 0 : (1u << 21));
+    load_prog(prog_tex, 2);
+    ntris = 0;
+    if (bilinear) {
+        add_quad(0, 0, 256, 256, 0.5f, r5xx_vec4_make(1, 1, 1, 1), -9.3f, 3.2f, 140.7f, 121.4f);
+    } else {
+        add_quad(0, 0, 256, 256, 0.5f, r5xx_vec4_make(1, 1, 1, 1), 0.25f, 0.25f, 128.25f, 128.25f);
+    }
+    run_and_compare(name, RT_OFF, RT_W * RT_H * 4, bilinear ? 2 : 1, 0);
+}
+
+static void scenario_dxt(void)
+{
+    dxt_case("DXT3 Apple, macro-tiled, nearest", 0x10, true, false);
+    dxt_case("DXT3 Apple, macro-tiled, bilinear", 0x10, true, true);
+    dxt_case("DXT1 Apple, macro-tiled, nearest", 0x0f, true, false);
+    dxt_case("DXT5 Apple, macro-tiled, nearest", 0x11, true, false);
+    dxt_case("DXT1 Mesa (DXTC_SWIZZLE), nearest", 0x0f, false, false);
+    dxt_case("DXT3 Mesa (DXTC_SWIZZLE), bilinear", 0x10, false, true);
+    dxt_case("DXT5 Mesa (DXTC_SWIZZLE), nearest", 0x11, false, false);
+}
+
+/*
+ * AA resolve (RB3D_AARESOLVE_CTL bit 0): the covered pixels of color
+ * buffer 0 copied to the resolve target, with buffer 0's tiling (macro +
+ * micro here) at RB3D_AARESOLVE_OFFSET/PITCH.  Redline resolves every frame
+ * with FSAA on.  Both buffers start random; buffer 0 must not change.
+ */
+#define RES_OFF 0x01000000u
+static void resolve_case(const char *name, float x0, float y0, float x1, float y1)
+{
+    raster_defaults();
+    tex_used = 0;
+    fill_random(RT_OFF, RT_W * RT_H * 4);
+    fill_random(RES_OFF, RT_W * RT_H * 4);
+    load_prog(prog_color, 1);
+    R.regs.rb3d_aaresolve_offset = RES_OFF;
+    R.regs.rb3d_aaresolve_pitch = RT_W;
+    R.regs.rb3d_aaresolve_ctl = 1;
+    ntris = 0;
+    add_quad(x0, y0, x1, y1, 0.5f, r5xx_vec4_make(0.3f, 0.6f, 0.9f, 1), 0, 0, 1, 1);
+    run_and_compare(name, RES_OFF, RT_W * RT_H * 4, 0, 0);
+    if (memcmp(vram + RT_OFF, backup + RT_OFF, RT_W * RT_H * 4) ||
+        memcmp(cpu_out + RT_OFF, backup + RT_OFF, RT_W * RT_H * 4)) {
+        printf("FAIL [%s] color buffer 0 changed\n", name);
+        failures++;
+    }
+}
+
+static void scenario_resolve(void)
+{
+    resolve_case("AA resolve, whole buffer", 0, 0, RT_W, RT_H);
+    resolve_case("AA resolve, part, fractional edges", 17.3f, 40.6f, 201.8f, 230.2f);
+}
+
+/* the same draws, submitted without waiting and finished after the
+ * worker's callback: equal results, and nothing left in flight */
+static void scenario_async(void)
+{
+    r5xx_vk_set_done_fn(vk, done_cb);
+    use_kick = true;
+    scenario_composite();
+    fog_case("async: fog linear, input 0 alpha (Apple)", 0, 0, -1.0f, 1.0f);
+    dxt_case("async: DXT3 Apple, macro-tiled, bilinear", 0x10, true, true);
+    resolve_case("async: AA resolve, part, fractional edges", 17.3f, 40.6f, 201.8f, 230.2f);
+    use_kick = false;
+    r5xx_vk_set_done_fn(vk, NULL);
+    printf("%s [async] %d completions reported\n", done_calls >= 5 ? "ok  " : "FAIL", done_calls);
+    if (done_calls < 5) {
+        failures++;
+    }
 }
 
 static void scenario_565_mask(void)
@@ -1124,6 +1295,10 @@ int main(void)
     scenario_bilinear();
     scenario_endian();
     scenario_depth_stencil();
+    scenario_fog();
+    scenario_dxt();
+    scenario_resolve();
+    scenario_async();
     scenario_565_mask();
     scenario_uv88();
     scenario_fp16();

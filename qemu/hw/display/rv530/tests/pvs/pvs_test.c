@@ -1104,6 +1104,35 @@ static void test_hand_dual_math(void)
 }
 
 /*
+ * Dual math with an exp2, as in Apple's sphere-map program (GL_SPHERE_MAP texgen): the first
+ * instruction's third source word 0x1360a060 puts exp2(-1) = 0.5 in a0.z (the source is
+ * the constant -1: the X swizzle FORCE_1, negated), and the texture coordinate is later
+ * r / m + a0.z. Bits 21-24 are the ME opcode (11, ME_EXP_BASE2_FULL_DX) and bit 25 is set;
+ * reading bits 21-25 as the opcode made it 27 (PRED_SET_POP, 0): every sphere map came out
+ * 0.5 short (redline: docs/rendering.md §2.2, the game's car reflections).
+ *   t0.w = dot(i0, i0)  ||  a0.z = exp2(-1)
+ *   o0   = a0.z * 1
+ */
+static void test_hand_dual_math_exp2(void)
+{
+    HandCtx *h = hand_begin("hand_dual_math_exp2", true);
+
+    h->in[0] = r5xx_vec4_make(1.0f, 2.0f, 3.0f, 1.0f);
+    asm_emit(&h->a, OP(VE_DOT_PRODUCT, 0, 0, 0, 0x8, T, 0) | (2u << 27),
+             SRC(0, X, Y, Z, K0, SI, 0), SRC(0, X, Y, Z, K0, SI, 0), 0x1360a060u);
+    asm_emit(&h->a, OP(VE_MULTIPLY, 0, 0, 0, 0xf, OUT, 0),
+             SRC(0, Z, Z, Z, Z, SA, 0), SRC(0, K1, K1, K1, K1, SI, 0), SRC(0, ZERO4, SI, 0));
+    if (!hand_run(h)) {
+        hand_end(h);
+        return;
+    }
+    HEXP(h, 0, 0.5f, 0.5f, 0.5f, 0.5f);
+    r5xx_pvs_free(h->d);
+    h->d = NULL;
+    hand_end(h);
+}
+
+/*
  * Dual math into alt temp 1, as in Grapher's GL_NORMALIZE lighting program
  * (third source word 0x19286000): two RSQs into a0.w and a1.w, each read
  * back by its own MUL.  Decoding bits 16-20 as the index put the second one
@@ -1430,6 +1459,7 @@ int main(int argc, char **argv)
     test_hand_me_ops();
     test_hand_dual_math();
     test_hand_dual_math_alt1();
+    test_hand_dual_math_exp2();
     test_hand_pred();
     test_hand_fc();
     test_hand_r300();

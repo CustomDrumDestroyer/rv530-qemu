@@ -234,8 +234,13 @@ typedef struct PvsInst {
      * programs: Chess (DP3 t0.w = N.N with RSQ a0.x = 1/|L|, read back as
      * a0.x/a0.w) and Grapher's GL_NORMALIZE path, whose second RSQ word
      * 0x19286000 (bit 19 set) feeds a1.w and is read back as a1.w.
-     * Bits 16-18 have always been 0.  Only RSQ (opcode 9, which also reads
-     * as "Z/W swizzle = 0") has been seen; other opcodes are an inference.
+     * Bits 16-18 have always been 0.  RSQ (opcode 9, which also reads as
+     * "Z/W swizzle = 0") and, in Apple's sphere-map texgen program, the
+     * word 0x1360a060: a0.z = exp2(-1) = 0.5, the texture coordinate's
+     * +0.5.  There bits 21-25 read 27 (PRED_SET_POP, which gave 0 and left
+     * every sphere map 0.5 short): the opcode is bits 21-24 (11,
+     * ME_EXP_BASE2_FULL_DX) and bit 25 is something else, set there and
+     * clear in the RSQ words.  Other opcodes are an inference.
      */
     uint8_t dual;
     uint8_t dual_op;
@@ -318,7 +323,7 @@ static void decode_inst(PvsInst *in, const uint32_t *w)
     if (in->dual) {
         decode_src(&in->dual_src, w[3]);
         in->dual_src.neg &= 1;          /* modifier bits 27-28 are the component */
-        in->dual_op = (w[3] >> 21) & 0x1f;
+        in->dual_op = (w[3] >> 21) & 0xf;   /* bit 25: a flag (set in Apple's exp2, below) */
         in->dual_comp = (w[3] >> 27) & 3;
         in->dual_dst_idx = (w[3] >> 19) & 3;
         in->dual_sat = (op >> PVS_DST_ME_SAT_SHIFT) & 1;
@@ -1327,10 +1332,10 @@ size_t r5xx_pvs_disasm(const R5xxPvsProgram *p, char *buf, size_t len)
         if (!((w[0] >> PVS_DST_PRED_ENABLE_SHIFT) & 1) && !((w[0] >> 6) & 3) &&
             ((w[0] >> 27) & 3)) {
             static const char comp[] = "xyzw";
-            unsigned op = (w[3] >> 21) & 0x1f;
-            sb_printf(&sb, " dual: %s a%u.%c = op(%s%u.%c)\n",
-                      op < 32 && pvs_me_names[op] ? pvs_me_names[op] : "ME_?",
-                      (w[3] >> 16) & 0x1f, comp[(w[3] >> 27) & 3],
+            unsigned op = (w[3] >> 21) & 0xf;   /* as the decoder: bit 25 is a flag */
+            sb_printf(&sb, " dual: %s%s a%u.%c = op(%s%u.%c)\n",
+                      pvs_me_names[op] ? pvs_me_names[op] : "ME_?", ((w[3] >> 25) & 1) ? " (bit 25)" : "",
+                      (w[3] >> 19) & 3, comp[(w[3] >> 27) & 3],
                       (const char *[]){ "t", "i", "c", "a" }[w[3] & 3],
                       (w[3] >> PVS_SRC_OFFSET_SHIFT) & PVS_SRC_OFFSET_MASK,
                       "xyzw01__"[(w[3] >> PVS_SRC_SWIZZLE_X_SHIFT) & 7]);

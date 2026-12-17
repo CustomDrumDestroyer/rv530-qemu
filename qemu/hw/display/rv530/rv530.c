@@ -25,6 +25,7 @@
 #include "hw/display/edid.h"
 #include "migration/vmstate.h"
 #include "rv530.h"
+#include "r5xx_vk.h"
 #include "trace.h"
 
 #define RV_DEBUG_UNKNOWN  (1u << 0)
@@ -107,7 +108,7 @@ void rv530_update_irq(RV530State *s)
 static uint32_t rv530_rbbm_status(RV530State *s)
 {
     uint32_t v = RV_RBBM_CMDFIFO_AVAIL;
-    if (s->cp_busy) {
+    if (s->cp_busy || r5xx_vk_inflight(s->vk)) {
         v |= RV_RBBM_GUI_ACTIVE | RV_RBBM_CP_CMDSTRM_BUSY;
     }
     return v;
@@ -173,8 +174,10 @@ uint32_t rv530_reg_read(RV530State *s, uint32_t off)
         return rv530_gen_int_status(s);
     case RV_WAIT_UNTIL:
         /* reads report engine-clean status (bits 16/17); Apple's driver
-         * polls them in its idle loop.  The engines here are synchronous. */
-        return s->regs[idx] | (3u << 16);
+         * polls them in its idle loop.  The engines are synchronous here,
+         * except for a GPU batch in flight (deferred fence): not clean
+         * until it is finished. */
+        return s->regs[idx] | (r5xx_vk_inflight(s->vk) ? 0 : 3u << 16);
     case RV_RBBM_STATUS:
         if (s->cp_busy) {
             rv530_cp_run(s);
@@ -220,6 +223,18 @@ uint32_t rv530_reg_read(RV530State *s, uint32_t off)
         rv530_cp_run(s);
     }
     return s->regs[idx];
+}
+
+/* make a SCRATCH value visible: the register and, with SCRATCH_UMSK, its
+ * memory write-back (where Apple's driver reads its fences) */
+void rv530_scratch_publish(RV530State *s, uint32_t n, uint32_t val, bool wb, uint32_t addr)
+{
+    s->regs[(RV_SCRATCH_REG0 >> 2) + n] = val;
+    trace_rv530_scratch_write(n, val);
+    if (wb) {
+        trace_rv530_scratch_wb(n, val, addr);
+        rv530_gpu_write32(s, addr, val);
+    }
 }
 
 void rv530_reg_write(RV530State *s, uint32_t off, uint32_t val)
@@ -287,21 +302,22 @@ void rv530_reg_write(RV530State *s, uint32_t off, uint32_t val)
 
     if (off >= RV_SCRATCH_REG0 && off <= RV_SCRATCH_REG7) {
         uint32_t n = (off - RV_SCRATCH_REG0) >> 2;
+        bool wb = s->regs[RV_SCRATCH_UMSK >> 2] & (1u << n);
+        uint32_t addr = s->regs[RV_SCRATCH_ADDR >> 2] + n * 4;
         /*
          * The fence must not pass the work, whether the guest reads it from
          * memory (SCRATCH_UMSK) or polls the register: another vCPU's
          * register read is served while a CP run waits unlocked, and saw
          * the new value while the batch's results were still only in the
-         * GPU's copy of VRAM.  Flush first, then publish the value.
+         * GPU's copy of VRAM.  So the value is published only once the work
+         * before it is finished: later, with the batch submitted and the
+         * guest going on (rv530_gfx_defer_fence), or now after a flush.
          */
-        rv530_gfx_flush(s);
-        s->regs[idx] = val;
-        trace_rv530_scratch_write(n, val);
-        if (s->regs[RV_SCRATCH_UMSK >> 2] & (1u << n)) {
-            uint32_t addr = s->regs[RV_SCRATCH_ADDR >> 2] + n * 4;
-            trace_rv530_scratch_wb(n, val, addr);
-            rv530_gpu_write32(s, addr, val);
+        if (rv530_gfx_defer_fence(s, n, val, wb, addr)) {
+            return;
         }
+        rv530_gfx_flush(s);
+        rv530_scratch_publish(s, n, val, wb, addr);
         return;
     }
     if (rv530_cp_reg_write(s, off, val)) {
@@ -509,6 +525,10 @@ void rv530_vk_wait_cb(void *opaque, bool begin)
 
         bql_lock();
         s->cp_unlocked = false;
+        if (s->vk_done_bh && r5xx_vk_inflight(s->vk)) {
+            /* the done bottom half skips while a CP run waits unlocked */
+            qemu_bh_schedule(s->vk_done_bh);
+        }
         dt = qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - s->unlocked_t0;
         s->unlocked_ns += dt;
         s->prof_ns[RV_PROF_WAIT] += dt;

@@ -301,8 +301,9 @@ typedef struct R5xxGfx {
     uint32_t *gart_gen_of;
     uint32_t gart_gen_pages, gart_gen;
     /* RV530_VK_STATS accounting (ns) */
-    int64_t st_cpu_ns, st_flush_ns, st_last;
+    int64_t st_cpu_ns, st_flush_ns, st_last, st_finish_ns;
     uint64_t st_cpu_draws, st_gpu_draws, st_flushes, st_compiling;
+    uint64_t st_deferred, st_finishes;
 } R5xxGfx;
 
 static void gfx_warn(RV530State *s, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
@@ -337,6 +338,10 @@ void rv530_gfx_reset(RV530State *s)
 {
     R5xxGfx *g = s->gfx;
 
+    /* a batch in flight is finished; its fences are dropped, not written
+     * into the memory of a guest that has been reset */
+    s->fence_qn = 0;
+    rv530_gfx_finish(s);
     if (g->pvs_dec) {
         r5xx_pvs_free(g->pvs_dec);
     }
@@ -497,11 +502,14 @@ static void gfx_stats_tick(RV530State *s)
         return;
     }
     fprintf(stderr, "rv530-vk stats/2s: gpu draws %" PRIu64 ", cpu draws %" PRIu64
-            " (%.0f ms), compiling %" PRIu64 ", flushes %" PRIu64 " (%.0f ms waiting)\n",
+            " (%.0f ms), compiling %" PRIu64 ", flushes %" PRIu64 " (%.0f ms waiting), "
+            "fences deferred %" PRIu64 ", batches finished %" PRIu64 " (%.0f ms)\n",
             g->st_gpu_draws, g->st_cpu_draws, g->st_cpu_ns / 1e6, g->st_compiling,
-            g->st_flushes, g->st_flush_ns / 1e6);
-    g->st_cpu_ns = g->st_flush_ns = 0;
+            g->st_flushes, g->st_flush_ns / 1e6, g->st_deferred, g->st_finishes,
+            g->st_finish_ns / 1e6);
+    g->st_cpu_ns = g->st_flush_ns = g->st_finish_ns = 0;
     g->st_cpu_draws = g->st_gpu_draws = g->st_flushes = g->st_compiling = 0;
+    g->st_deferred = g->st_finishes = 0;
     g->st_last = now;
 }
 
@@ -547,10 +555,85 @@ void rv530_gfx_gart_changed(RV530State *s)
     s->gfx->gart_gen++;
 }
 
+/*
+ * Finish the batch in flight (deferred fences), then publish the fences
+ * queued behind it.  Nothing to do if no batch is in flight, or if another
+ * thread is finishing it (it waits with the BQL released and publishes
+ * when it is back).
+ */
+void rv530_gfx_finish(RV530State *s)
+{
+    R5xxGfx *g = s->gfx;
+    uint32_t i;
+
+    if (r5xx_vk_inflight(s->vk)) {
+        int64_t t0 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+        g->raster.zpass_count += r5xx_vk_finish(s->vk);
+        if (r5xx_vk_inflight(s->vk)) {
+            return;
+        }
+        g->gart_gen++;          /* the guest may edit PTEs between batches */
+        if (rvk_stats_on) {
+            g->st_finish_ns += qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - t0;
+            g->st_finishes++;
+            gfx_stats_tick(s);
+        }
+    }
+    for (i = 0; i < s->fence_qn; i++) {
+        rv530_scratch_publish(s, s->fence_q[i].n, s->fence_q[i].val,
+                              s->fence_q[i].wb, s->fence_q[i].addr);
+    }
+    s->fence_qn = 0;
+}
+
+/*
+ * A SCRATCH write (a fence) behind GPU work: submit the batch without
+ * waiting and queue the value, to be published when the batch is finished.
+ * False (the caller flushes and publishes now) when fences are not
+ * deferred, nothing is in flight, or the queue is full.
+ */
+bool rv530_gfx_defer_fence(RV530State *s, uint32_t n, uint32_t val, bool wb, uint32_t addr)
+{
+    if (!s->vk_async_fences || s->fence_qn >= ARRAY_SIZE(s->fence_q) ||
+        !r5xx_vk_kick(s->vk)) {
+        return false;
+    }
+    s->fence_q[s->fence_qn].n = n;
+    s->fence_q[s->fence_qn].val = val;
+    s->fence_q[s->fence_qn].wb = wb;
+    s->fence_q[s->fence_qn].addr = addr;
+    s->fence_qn++;
+    s->fences_deferred++;
+    s->gfx->st_deferred++;
+    return true;
+}
+
+/* the fence worker's thread: the GPU is done with the batch in flight */
+static void rv530_vk_done_cb(void *opaque)
+{
+    RV530State *s = opaque;
+
+    qemu_bh_schedule(s->vk_done_bh);
+}
+
+static void rv530_vk_done_bh(void *opaque)
+{
+    RV530State *s = opaque;
+
+    /* a CP run waiting unlocked owns the device: rv530_vk_wait_cb
+     * reschedules this when it takes the BQL back.  The main loop never
+     * waits for the GPU here: not done yet, the worker schedules this
+     * again when it is. */
+    if (!s->cp_unlocked && r5xx_vk_batch_done(s->vk)) {
+        rv530_gfx_finish(s);
+    }
+}
+
 void rv530_gfx_flush(RV530State *s)
 {
     R5xxGfx *g = s->gfx;
 
+    rv530_gfx_finish(s);
     if (s->vk && r5xx_vk_pending(s->vk)) {
         g->gart_gen++;          /* the guest may edit PTEs between batches */
         int64_t t0 = rvk_stats_on ? qemu_clock_get_ns(QEMU_CLOCK_REALTIME) : 0;
@@ -591,6 +674,12 @@ void rv530_gfx_vk_init(RV530State *s)
     }
     r5xx_vk_set_wait_fn(s->vk, rv530_vk_wait_cb);
     s->gfx->gart_gen = 1;
+    /* deferred fences: not with vk-sync / vk-verify (they compare or
+     * order per draw), RV530_VK_SYNC_FENCES=1 turns them off */
+    s->vk_async_fences = !s->vk_sync && !s->vk_verify && !getenv("RV530_VK_SYNC_FENCES");
+    s->vk_done_bh = qemu_bh_new_guarded(rv530_vk_done_bh, s,
+                                        &DEVICE(s)->mem_reentrancy_guard);
+    r5xx_vk_set_done_fn(s->vk, rv530_vk_done_cb);
     {
         /* persistent SPIR-V cache: RV530_VK_CACHE_DIR, "" disables */
         const char *env = getenv("RV530_VK_CACHE_DIR");
@@ -632,9 +721,14 @@ void rv530_gfx_vk_init(RV530State *s)
 void rv530_gfx_vk_fini(RV530State *s)
 {
     if (s->vk) {
-        r5xx_vk_destroy(s->vk);
+        r5xx_vk_destroy(s->vk);         /* finishes a batch in flight */
         s->vk = NULL;
     }
+    if (s->vk_done_bh) {
+        qemu_bh_delete(s->vk_done_bh);
+        s->vk_done_bh = NULL;
+    }
+    s->fence_qn = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1363,6 +1457,8 @@ typedef struct RsCtx {
     int ntexcomp;
     bool face_used;
     int face_addr;
+    int fog_input;              /* the input the fog coordinate goes to, -1 none */
+    int fog_color;              /* the vertex colour (0-3) whose alpha it is */
 } RsCtx;
 
 /*
@@ -1444,6 +1540,22 @@ static void gfx_rs_setup(RV530State *s, RsCtx *rs, R5xxRaster *r,
                 }
             }
         }
+    }
+    /* Fog: GB_SELECT 0-3 take the fog coordinate from vertex colour n's
+     * alpha (Apple's fixed function writes the factor there: COLOR1's, the
+     * specular colour), not from fragment input n.  The RS need not route
+     * that colour to the fragment shader at all (an untextured, unlit quad
+     * routes only colour 0), so carry it in the last input, which nothing
+     * else uses then.  (Reading input n gave 0, full fog: the near shadow
+     * quads of Redline came out in the fog colour.) */
+    rs->fog_input = -1;
+    r->fog_routed = false;
+    if ((REG(s, FG_FOG_BLEND) & 1) && (REG(s, GB_SELECT) & 7) <= 3 &&
+        max_in < R5XX_MAX_FS_INPUTS) {
+        rs->fog_color = REG(s, GB_SELECT) & 7;
+        rs->fog_input = r->fog_input = R5XX_MAX_FS_INPUTS - 1;
+        r->fog_routed = true;
+        max_in = R5XX_MAX_FS_INPUTS;
     }
     r->num_fs_inputs = max_in;
 }
@@ -1558,6 +1670,9 @@ static void gfx_to_window(RV530State *s, const RsCtx *rs, const GfxVert *v,
                 o->attr[addr] = rs_color(v, ip);
             }
         }
+    }
+    if (rs->fog_input >= 0) {
+        o->attr[rs->fog_input] = r5xx_vec4_make(0, 0, 0, v->slot[SLOT_COL0 + rs->fog_color].f[3]);
     }
 }
 
@@ -2063,11 +2178,15 @@ static bool gfx_vk_try(RV530State *s, DrawCtx *dc, uint32_t prim,
     bool ok;
     int k;
 
-    if (!s->vk || !g->us_dec || r500_us_uses_flow_control(g->us_dec)) {
+    if (!s->vk) {
         goto fallback;
     }
-    if (g->raster.d.aa_resolve) {
-        goto fallback;              /* a copy; the CPU path does it */
+    /* a new batch needs the one in flight finished (its fences published) */
+    rv530_gfx_finish(s);
+    if (!g->us_dec || r500_us_uses_flow_control(g->us_dec)) {
+        trace_rv530_vk_fallback(!g->us_dec ? "no fragment program"
+                                           : "fragment program flow control");
+        goto fallback;
     }
     tex_used = r500_us_tex_units_used(g->us_dec) & REG(s, TX_ENABLE);
     mem.fb_start = s->fb_start;
@@ -2383,6 +2502,9 @@ static void gfx_draw(RV530State *s, uint32_t vf_cntl, const VtxSource *src,
         }
     } else {
         g->st_gpu_draws++;
+        if (rvk_stats_on) {
+            gfx_stats_tick(s);
+        }
         if (rvk_flush_each) {
             rv530_gfx_flush(s);
         }

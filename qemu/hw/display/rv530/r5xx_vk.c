@@ -171,7 +171,21 @@ struct R5xxVk {
 
     R5xxVkDirtyFn dirty_fn;
     R5xxVkWaitFn wait_fn;
+    R5xxVkDoneFn done_fn;
     void *opaque;
+
+    /* a batch submitted by r5xx_vk_kick and not finished yet (see
+     * submit_batch); finishing: finish_batch is waiting for it */
+    bool inflight, finishing;
+    uint8_t **wb_saved;             /* RV530_VK_CHECK_MIRROR, until finished */
+    struct timespec submit_t0, signal_t;  /* signal_t: when the worker saw the fence */
+    uint64_t zpass_acc;             /* occlusion count of a batch finished early */
+    /* fence worker: armed by r5xx_vk_kick, waits for the fence, sets
+     * signalled and calls done_fn */
+    pthread_t fw_thread;
+    pthread_mutex_t fw_lock;
+    pthread_cond_t fw_cond;
+    bool fw_running, fw_armed, fw_signalled, fw_quit;
 
     uint64_t stat_draws, stat_batches, stat_pipes, stat_barriers, stat_upload_bytes;
     /* RV530_VK_TRACE: per-batch log */
@@ -859,6 +873,9 @@ static bool pick_device(R5xxVk *vk, char *err, size_t errlen)
     return true;
 }
 
+static void *fence_worker(void *opaque);
+static uint64_t finish_batch(R5xxVk *vk);
+
 R5xxVk *r5xx_vk_create(void *vram, uint64_t vram_size, R5xxVkDirtyFn dirty,
                        void *opaque, char *err, size_t errlen)
 {
@@ -1123,6 +1140,9 @@ R5xxVk *r5xx_vk_create(void *vram, uint64_t vram_size, R5xxVkDirtyFn dirty,
     }
     pthread_mutex_init(&vk->qlock, NULL);
     pthread_cond_init(&vk->qcond, NULL);
+    pthread_mutex_init(&vk->fw_lock, NULL);
+    pthread_cond_init(&vk->fw_cond, NULL);
+    vk->fw_running = pthread_create(&vk->fw_thread, NULL, fence_worker, vk) == 0;
     vk->sync_compile = getenv("RV530_VK_SYNC_COMPILE") != NULL;
     vk->barrier_each = getenv("RV530_VK_BARRIER_EACH") != NULL;
     vk->trace = getenv("RV530_VK_TRACE") != NULL;
@@ -1165,6 +1185,17 @@ void r5xx_vk_destroy(R5xxVk *vk)
 
     if (!vk) {
         return;
+    }
+    if (vk->inflight && !vk->finishing) {
+        finish_batch(vk);
+    }
+    if (vk->fw_running) {
+        pthread_mutex_lock(&vk->fw_lock);
+        vk->fw_quit = true;
+        pthread_cond_broadcast(&vk->fw_cond);
+        pthread_mutex_unlock(&vk->fw_lock);
+        pthread_join(vk->fw_thread, NULL);
+        vk->fw_running = false;
     }
     if (vk->ncompilers) {
         pthread_mutex_lock(&vk->qlock);
@@ -1707,7 +1738,9 @@ void r5xx_vk_upload_kick(R5xxVk *vk)
     };
     RvkCopies c = { 0 };
 
-    if (!vk || !vk->mirror || vk->recording || !vk->stale_pages) {
+    /* not while a batch is in flight either: the copy would run after it on
+     * the GPU and could overwrite what it rendered in the mirror */
+    if (!vk || !vk->mirror || vk->recording || vk->inflight || !vk->stale_pages) {
         return;
     }
     if (vk->up_inflight) {
@@ -1774,6 +1807,11 @@ static void begin_batch(R5xxVk *vk)
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
+    if (vk->inflight) {
+        /* the device finishes it first (it publishes the fences); this is
+         * only a safety net: keep its occlusion count for the next flush */
+        vk->zpass_acc += finish_batch(vk);
+    }
     vkBeginCommandBuffer(vk->cmd, &bi);
     if (vk->mirror) {
         memset(vk->batch_wr, 0, ((vk->vram_size >> RVK_PAGE_SHIFT) + 63) / 64 * 8);
@@ -1956,7 +1994,7 @@ bool r5xx_vk_draw(R5xxVk *vk, const R5xxVkDrawReq *req, char *why, size_t whylen
 
 bool r5xx_vk_pending(const R5xxVk *vk)
 {
-    return vk && vk->recording;
+    return vk && (vk->recording || vk->inflight);
 }
 
 /*
@@ -2240,19 +2278,25 @@ static void check_writeback(R5xxVk *vk, uint8_t **saved)
     }
 }
 
-uint64_t r5xx_vk_flush(R5xxVk *vk)
+/*
+ * A batch is submitted (submit_batch) and then finished (finish_batch):
+ * wait for its fence, merge the write-back into host VRAM, count the
+ * occlusion pixels.  r5xx_vk_flush does both at once.  r5xx_vk_kick only
+ * submits: the batch is then in flight while the guest goes on, and is
+ * finished by r5xx_vk_finish (the device does that when the fence worker
+ * reports it done, or before anything that needs its results), or by the
+ * next r5xx_vk_flush or batch.  At most one batch is in flight: it owns the
+ * command buffer, the fence and the write-back state until it is finished.
+ */
+static void submit_batch(R5xxVk *vk)
 {
     VkSubmitInfo si = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
     };
-    uint64_t zpass;
     uint8_t **saved = NULL;
     int i;
 
-    if (!vk || !vk->recording) {
-        return 0;
-    }
     if (vk->rendering) {
         vkCmdEndRendering(vk->cmd);
         vk->rendering = false;
@@ -2329,30 +2373,114 @@ uint64_t r5xx_vk_flush(R5xxVk *vk)
         }
     }
     si.pCommandBuffers = &vk->cmd;
+    vk->wb_saved = saved;
+    clock_gettime(CLOCK_MONOTONIC, &vk->submit_t0);
+    vkQueueSubmit(vk->queue, 1, &si, vk->fence);
+    vk->recording = false;
+    vk->inflight = true;
+}
+
+/*
+ * Wait for the batch fence by polling it every 50 us, up to timeout_ns;
+ * true once it is signalled.  Not vkWaitForFences: with an unbounded
+ * timeout the NVIDIA driver (620.73, RTX 3080) only wakes the waiter on a
+ * 10 ms tick, so a batch that ran 1 ms looked like 10, 20 or 30 ms
+ * (Redline's menu replay: median 10.07 ms waited, 1.08 ms polled).
+ */
+static bool fence_poll(R5xxVk *vk, int64_t timeout_ns)
+{
+    struct timespec t0, now, nap = { 0, 50000 };
+
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    while (vkGetFenceStatus(vk->dev, vk->fence) == VK_NOT_READY) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if ((now.tv_sec - t0.tv_sec) * 1000000000ll + (now.tv_nsec - t0.tv_nsec) >= timeout_ns) {
+            return false;
+        }
+        nanosleep(&nap, NULL);
+    }
+    return true;
+}
+
+/* the fence worker (r5xx_vk_kick): waits for an in-flight batch's fence
+ * and tells the device (done_fn), which then finishes the batch */
+static void *fence_worker(void *opaque)
+{
+    R5xxVk *vk = opaque;
+
+    pthread_mutex_lock(&vk->fw_lock);
+    for (;;) {
+        while (!vk->fw_quit && !vk->fw_armed) {
+            pthread_cond_wait(&vk->fw_cond, &vk->fw_lock);
+        }
+        if (vk->fw_quit) {
+            break;
+        }
+        pthread_mutex_unlock(&vk->fw_lock);
+        fence_poll(vk, INT64_MAX);
+        pthread_mutex_lock(&vk->fw_lock);
+        clock_gettime(CLOCK_MONOTONIC, &vk->signal_t);
+        vk->fw_armed = false;
+        vk->fw_signalled = true;
+        pthread_cond_broadcast(&vk->fw_cond);
+        if (vk->done_fn) {
+            pthread_mutex_unlock(&vk->fw_lock);
+            vk->done_fn(vk->opaque);
+            pthread_mutex_lock(&vk->fw_lock);
+        }
+    }
+    pthread_mutex_unlock(&vk->fw_lock);
+    return NULL;
+}
+
+static uint64_t finish_batch(R5xxVk *vk)
+{
+    uint8_t **saved = vk->wb_saved;
+    uint64_t zpass;
+    int i;
+
+    vk->finishing = true;
     {
-        struct timespec t0, t1;
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        vkQueueSubmit(vk->queue, 1, &si, vk->fence);
+        struct timespec t1, tw;
+        bool signalled;
+        pthread_mutex_lock(&vk->fw_lock);
+        signalled = vk->fw_signalled;
+        pthread_mutex_unlock(&vk->fw_lock);
+        clock_gettime(CLOCK_MONOTONIC, &tw);
         /* most batches are done within 2 ms; a longer GPU wait (a large
          * batch, the driver finishing a pipeline) releases the device's
          * big lock like a compile wait does, instead of holding a vCPU's
          * MMIO exit and the BQL for 100 ms */
-        if (vkWaitForFences(vk->dev, 1, &vk->fence, VK_TRUE,
-                            2000000) == VK_TIMEOUT) {
+        if (!signalled && !fence_poll(vk, 2000000)) {
             if (vk->wait_fn) {
                 vk->wait_fn(vk->opaque, true);
             }
-            vkWaitForFences(vk->dev, 1, &vk->fence, VK_TRUE, UINT64_MAX);
+            fence_poll(vk, INT64_MAX);
             if (vk->wait_fn) {
                 vk->wait_fn(vk->opaque, false);
             }
         }
+        /* the worker must be done with the fence before it is reset */
+        pthread_mutex_lock(&vk->fw_lock);
+        while (vk->fw_armed) {
+            pthread_cond_wait(&vk->fw_cond, &vk->fw_lock);
+        }
+        vk->fw_signalled = false;
+        pthread_mutex_unlock(&vk->fw_lock);
         clock_gettime(CLOCK_MONOTONIC, &t1);
         if (vk->trace) {
-            fprintf(stderr, "rv530-vk batch: %u draws, %.1f Mpx, gart %u, upload %u ranges %.1f MB, %.2f ms:%s\n",
+            /* async: GPU = submit to the worker seeing the fence; idle = until
+             * finish_batch was called; waited = in finish_batch */
+            struct timespec *done = signalled ? &vk->signal_t : &t1;
+            fprintf(stderr, "rv530-vk batch: %u draws, %.1f Mpx, gart %u, upload %u ranges %.1f MB, "
+                    "%.2f ms gpu, %.2f ms to finish, %.2f ms waited%s:%s\n",
                     vk->ndraws, vk->b_area / 1e6, vk->b_gart, vk->b_up_n, vk->b_up_bytes / 1e6,
-                    (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6,
-                    vk->b_progs);
+                    (done->tv_sec - vk->submit_t0.tv_sec) * 1e3 +
+                    (done->tv_nsec - vk->submit_t0.tv_nsec) / 1e6,
+                    (tw.tv_sec - vk->submit_t0.tv_sec) * 1e3 +
+                    (tw.tv_nsec - vk->submit_t0.tv_nsec) / 1e6,
+                    (t1.tv_sec - tw.tv_sec) * 1e3 + (t1.tv_nsec - tw.tv_nsec) / 1e6,
+                    signalled ? " (signalled)" : "", vk->b_progs);
             vk->b_up_n = 0;
             vk->b_up_bytes = 0;
             vk->b_area = 0;
@@ -2362,7 +2490,7 @@ uint64_t r5xx_vk_flush(R5xxVk *vk)
     }
     vkResetFences(vk->dev, 1, &vk->fence);
     vkResetCommandBuffer(vk->cmd, 0);
-    vk->recording = false;
+    vk->wb_saved = NULL;
     vk->stat_batches++;
 
     if (saved) {
@@ -2403,7 +2531,90 @@ uint64_t r5xx_vk_flush(R5xxVk *vk)
         }
     }
     vk->ndirty = 0;
+    vk->inflight = false;
+    vk->finishing = false;
     return zpass;
+}
+
+uint64_t r5xx_vk_flush(R5xxVk *vk)
+{
+    uint64_t zpass;
+
+    if (!vk) {
+        return 0;
+    }
+    zpass = vk->zpass_acc;
+    vk->zpass_acc = 0;
+    if (vk->inflight && !vk->finishing) {
+        zpass += finish_batch(vk);
+    }
+    if (vk->recording) {
+        submit_batch(vk);
+        zpass += finish_batch(vk);
+    }
+    return zpass;
+}
+
+/* Submit the batch being recorded without waiting for it, and have the
+ * fence worker report its completion (done_fn).  True if a batch is then
+ * in flight (this one, or one submitted before). */
+bool r5xx_vk_kick(R5xxVk *vk)
+{
+    if (!vk || !vk->fw_running) {
+        return false;
+    }
+    if (vk->recording && !vk->inflight) {
+        submit_batch(vk);
+        pthread_mutex_lock(&vk->fw_lock);
+        vk->fw_armed = true;
+        pthread_cond_broadcast(&vk->fw_cond);
+        pthread_mutex_unlock(&vk->fw_lock);
+    }
+    return vk->inflight && !vk->recording;
+}
+
+/* Finish the batch in flight, if any and if no other thread is finishing
+ * it (that one waits with the device's lock released).  Returns its
+ * occlusion pixel count. */
+uint64_t r5xx_vk_finish(R5xxVk *vk)
+{
+    uint64_t zpass;
+
+    if (!vk || !vk->inflight || vk->finishing) {
+        return 0;
+    }
+    zpass = vk->zpass_acc + finish_batch(vk);
+    vk->zpass_acc = 0;
+    return zpass;
+}
+
+bool r5xx_vk_inflight(const R5xxVk *vk)
+{
+    return vk && vk->inflight;
+}
+
+/* the GPU is done with the batch in flight (r5xx_vk_finish won't wait) */
+bool r5xx_vk_batch_done(R5xxVk *vk)
+{
+    bool done;
+
+    if (!vk || !vk->inflight) {
+        return false;
+    }
+    pthread_mutex_lock(&vk->fw_lock);
+    done = vk->fw_signalled;
+    pthread_mutex_unlock(&vk->fw_lock);
+    return done || vkGetFenceStatus(vk->dev, vk->fence) == VK_SUCCESS;
+}
+
+bool r5xx_vk_recording(const R5xxVk *vk)
+{
+    return vk && vk->recording;
+}
+
+void r5xx_vk_set_done_fn(R5xxVk *vk, R5xxVkDoneFn fn)
+{
+    vk->done_fn = fn;
 }
 
 static void update_desc(R5xxVk *vk, uint32_t binding, VkBuffer buf, VkDeviceSize range)

@@ -68,9 +68,14 @@ static void rv530_cp_writeback_rptr(RV530State *s, uint32_t rptr)
      * from memory or from the register (CP_RB_RPTR reads are served while
      * a CP run waits unlocked): finish the GPU work it covers before
      * publishing it.  The flush itself may wait unlocked, so cp_rptr only
-     * moves afterwards.
+     * moves afterwards.  With deferred fences, a batch submitted at a fence
+     * is not waited for here: RPTR only frees ring space, everything up to
+     * it has been parsed (vertices and indices are read then), and the
+     * driver waits for the fence before it reuses what the GPU still reads.
      */
-    rv530_gfx_flush(s);
+    if (!s->vk_async_fences || r5xx_vk_recording(s->vk)) {
+        rv530_gfx_flush(s);
+    }
     s->cp_rptr = rptr;
     s->regs[RV_CP_RB_RPTR >> 2] = s->cp_rptr;
     if (s->cp_rptr_addr && !(cntl & RV_RB_NO_UPDATE)) {
@@ -189,7 +194,10 @@ void rv530_cp_run(RV530State *s)
         s->cp_busy = false;
     }
     s->cp_running = false;
-    rv530_gfx_flush(s);
+    /* draws after the last fence; a batch in flight finishes on its own */
+    if (!s->vk_async_fences || r5xx_vk_recording(s->vk)) {
+        rv530_gfx_flush(s);
+    }
 }
 
 static void rv530_cp_kick(RV530State *s)

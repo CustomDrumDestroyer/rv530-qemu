@@ -363,6 +363,21 @@ struct RV530State {
     struct R5xxVk *vk;
     MemoryRegion *vk_sysram;      /* guest RAM imported by the backend */
     bool vulkan, vk_verify, vk_sync;
+    /*
+     * Deferred fences (RV530_VK_SYNC_FENCES=1 turns them off): a SCRATCH
+     * write submits the batch without waiting (r5xx_vk_kick) and queues
+     * the value here; it is published (register, memory write-back) when
+     * the batch is finished (rv530_gfx_finish), from vk_done_bh once the
+     * GPU is done or before anything that needs the batch's results.
+     */
+    bool vk_async_fences;
+    QEMUBH *vk_done_bh;
+    struct {
+        uint32_t n, val, addr;
+        bool wb;
+    } fence_q[64];
+    uint32_t fence_qn;
+    uint64_t fences_deferred;
     bool irq_level;                   /* last INTx level, for tracing */
     /* time spent per phase, for the stall report (rv530_stall_end) */
     int64_t prof_ns[RV_PROF_N];
@@ -512,6 +527,9 @@ bool rv530_gfx_reg_read(RV530State *s, uint32_t off, uint32_t *val);
 void rv530_gfx_pm4(RV530State *s, uint32_t opcode, const uint32_t *data,
                    uint32_t count);
 void rv530_gfx_flush(RV530State *s);
+void rv530_gfx_finish(RV530State *s);
+bool rv530_gfx_defer_fence(RV530State *s, uint32_t n, uint32_t val, bool wb, uint32_t addr);
+void rv530_scratch_publish(RV530State *s, uint32_t n, uint32_t val, bool wb, uint32_t addr);
 void rv530_gfx_vk_init(RV530State *s);
 void rv530_gfx_vk_fini(RV530State *s);
 

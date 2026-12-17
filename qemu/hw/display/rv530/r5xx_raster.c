@@ -1249,7 +1249,8 @@ static void emit_quad(R5xxRaster *r, const Prim *p, int qx, int qy,
         } else if (r->d.fog_select == GB_FOG_SELECT_1_1_W) {
             fogc[i] = denom != 0 ? (float)(1.0 / denom) : 0.0f;
         } else {
-            int a2 = imin(r->d.fog_select, R5XX_MAX_FS_INPUTS - 1);
+            int a2 = r->fog_routed ? r->fog_input
+                                       : imin(r->d.fog_select, R5XX_MAX_FS_INPUTS - 1);
             fogc[i] = in.inputs[i][a2].f[3];
         }
     }

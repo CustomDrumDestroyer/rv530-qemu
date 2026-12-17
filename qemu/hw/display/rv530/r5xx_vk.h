@@ -58,12 +58,16 @@ typedef struct RvkSampler {          /* 336 bytes */
 #define RVK_SF_YUV_TO_RGB (1u << 5)     /* R300_TX_FORMAT_YUV_TO_RGB */
 #define RVK_SF_YVYU      (1u << 6)      /* YUV422 byte order U Y0 V Y1 */
 #define RVK_SF_3D        (1u << 7)
+#define RVK_SF_DXTC_SWIZZLE (1u << 8)   /* R400_DXTC_SWIZZLE_ENABLE: DXT order B G R A */
 
 #define RVK_FK_UNORM 0u
 #define RVK_FK_F16   1u
 #define RVK_FK_F32   2u
 #define RVK_FK_YUV422 3u                /* 2 texels per dword (video) */
 #define RVK_FK_AYUV444 4u
+#define RVK_FK_DXT1  5u                 /* 4x4 blocks; bpp is the block size */
+#define RVK_FK_DXT3  6u
+#define RVK_FK_DXT5  7u
 
 typedef struct RvkSurf {             /* 48 bytes */
     uint32_t base, pitch, bpp, tiling, micro, fmt, flags, cmask, chansrc;
@@ -91,6 +95,13 @@ enum {
     RVK_M_CL_X0, RVK_M_CL_Y0 = RVK_M_CL_X0 + 4, RVK_M_CL_X1 = RVK_M_CL_Y0 + 4,
     RVK_M_CL_Y1 = RVK_M_CL_X1 + 4, RVK_M_CMASK_INDEP = RVK_M_CL_Y1 + 4,
     RVK_M_ZPASS_SLOT, RVK_M_DEPTH_FROM_SHADER,
+    /* fog (FG_FOG_BLEND): mode, the input whose alpha is the fog
+     * coordinate, GA_FOG_SCALE/OFFSET, FG_FOG_FACTOR and color as floats */
+    RVK_M_FOG_EN, RVK_M_FOG_MODE, RVK_M_FOG_SEL, RVK_M_FOG_SCALE,
+    RVK_M_FOG_OFFSET, RVK_M_FOG_FACTOR, RVK_M_FOG_R, RVK_M_FOG_G, RVK_M_FOG_B,
+    /* AA resolve draw: covered pixels copy cb[0] to cb[1] (the resolve
+     * target), nothing else */
+    RVK_M_AA_RESOLVE,
     RVK_M_COUNT
 };
 #define RVK_MISC_WORDS 96
@@ -183,11 +194,30 @@ void r5xx_vk_upload_kick(R5xxVk *vk);
  * see r5xx_vk.c */
 uint64_t *r5xx_vk_check_scan(R5xxVk *vk);
 void r5xx_vk_check_missed(R5xxVk *vk, uint64_t pg);
-/* Submit queued draws and wait.  Returns the number of fragments that
- * passed the depth/stencil tests (occlusion counter) since the last
- * flush. */
+/* Submit queued draws and wait, finishing a batch in flight first.
+ * Returns the number of fragments that passed the depth/stencil tests
+ * (occlusion counter) since the last flush or finish. */
 uint64_t r5xx_vk_flush(R5xxVk *vk);
+/* Draws recorded or a batch in flight. */
 bool r5xx_vk_pending(const R5xxVk *vk);
+/* Draws recorded and not submitted. */
+bool r5xx_vk_recording(const R5xxVk *vk);
+/*
+ * Deferred completion.  r5xx_vk_kick submits the recorded draws without
+ * waiting (true if a batch is then in flight; false without the fence
+ * worker); the worker calls done_fn from its own thread once the GPU is
+ * done.  r5xx_vk_finish then waits if need be, merges the write-back and
+ * returns the occlusion count; it does nothing (0) when another thread is
+ * already finishing the batch.  At most one batch is in flight: a new
+ * batch, r5xx_vk_flush and r5xx_vk_upload_kick need it finished (the first
+ * two finish it themselves, the last does nothing until then).
+ */
+typedef void (*R5xxVkDoneFn)(void *opaque);
+void r5xx_vk_set_done_fn(R5xxVk *vk, R5xxVkDoneFn fn);
+bool r5xx_vk_kick(R5xxVk *vk);
+uint64_t r5xx_vk_finish(R5xxVk *vk);
+bool r5xx_vk_inflight(const R5xxVk *vk);
+bool r5xx_vk_batch_done(R5xxVk *vk);
 /* statistics */
 void r5xx_vk_stats(const R5xxVk *vk, uint64_t *draws, uint64_t *batches,
                    uint64_t *pipelines);

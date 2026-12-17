@@ -107,7 +107,8 @@ static bool build_sampler(RvkSampler *o, const R5xxTexSampler *s,
                ((uint32_t)s->endian << RVK_SF_ENDIAN_SHIFT) |
                (s->yuv_to_rgb ? RVK_SF_YUV_TO_RGB : 0) |
                (s->hw_format == 0x15 ? RVK_SF_YVYU : 0) |  /* R300_TX_FORMAT_YVYU422 */
-               (s->is_3d ? RVK_SF_3D : 0);
+               (s->is_3d ? RVK_SF_3D : 0) |
+               (s->dxtc_swizzle ? RVK_SF_DXTC_SWIZZLE : 0);
     o->depth = s->is_3d ? s->depth : 1;
     for (i = 0; i < 4; i++) {
         o->swz |= (uint32_t)(s->swizzle[i] & 15) << (4 * i);
@@ -149,8 +150,14 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
     int n, i, c;
 
     memset(out, 0, sizeof(*out));
-    if (d->fog_enable) {
-        return why(w, wl, "fog");
+    /* Fog on the GPU: linear (0) or constant (3) blend, with the alpha of
+     * an input (GB_SELECT 0-3) as the coordinate, as Apple's driver sets it.
+     * EXP/EXP2 would need expf() bit for bit; Z and 1/W stay on the CPU. */
+    if (d->fog_enable && (d->fog_mode == 1 || d->fog_mode == 2)) {
+        return why(w, wl, "fog EXP/EXP2");
+    }
+    if (d->fog_enable && d->fog_mode != 3 && d->fog_select > 3) {
+        return why(w, wl, "fog coordinate from Z or W");
     }
     if (consts) {
         memcpy(out->consts, consts, sizeof(out->consts));
@@ -168,7 +175,8 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
     for (n = 0; n < R5XX_MAX_COLOR_BUFS && n < 4; n++) {
         const R5xxSurfaceLayout *l = &r->rt.cbuf[n];
         RvkSurf *sf = &out->cb[n];
-        if (!r->rt.cbuf_enabled[n]) {
+        /* a resolve uses color buffer 0 only (r5xx_raster.c shade_pixel) */
+        if (!r->rt.cbuf_enabled[n] || (d->aa_resolve && n > 0)) {
             continue;
         }
         if (!color_fmt_ok(r->rt.cbuf_format[n]) || l->bpp == 0 || l->bpp > 16) {
@@ -194,6 +202,23 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
         for (c = 0; c < 4; c++) {
             sf->chansrc |= (uint32_t)(d->chan_src[n][c] & 3) << (8 * c);
         }
+    }
+    if (d->aa_resolve) {
+        /* the resolve target goes in cb[1]: the same format and tiling as
+         * color buffer 0, at RB3D_AARESOLVE_OFFSET/PITCH */
+        const R5xxSurfaceLayout *l = &d->resolve;
+        RvkSurf *sf = &out->cb[1];
+        if (!locate(m, l->gpu_addr, surf_bytes(l, (uint32_t)r->d.sc_y1 + 1),
+                    &sf->base, &gart)) {
+            return why(w, wl, "AA resolve target outside VRAM and mapped GART");
+        }
+        sf->pitch = l->pitch_bytes;
+        sf->bpp = l->bpp;
+        sf->tiling = eff_tiling(l);
+        sf->micro = l->micro_mode;
+        sf->fmt = out->cb[0].fmt;
+        sf->flags = RVK_CF_ENABLED | (gart ? RVK_CF_GART : 0);
+        sf->cmask = 0xf;
     }
     if (r->rt.zbuf_enabled) {
         const R5xxSurfaceLayout *l = &r->rt.zbuf;
@@ -252,6 +277,16 @@ bool rvk_build_draw(RvkDraw *out, const R5xxRaster *r,
     }
     mi[RVK_M_CMASK_INDEP] = d->cmask_independent;
     mi[RVK_M_DEPTH_FROM_SHADER] = d->depth_from_shader;
+    mi[RVK_M_FOG_EN] = d->fog_enable;
+    mi[RVK_M_FOG_MODE] = d->fog_mode;
+    mi[RVK_M_FOG_SEL] = r->fog_routed ? (uint32_t)r->fog_input : (uint32_t)d->fog_select;
+    mi[RVK_M_FOG_SCALE] = fbits(d->fog_scale);
+    mi[RVK_M_FOG_OFFSET] = fbits(d->fog_offset);
+    mi[RVK_M_FOG_FACTOR] = fbits(d->fog_factor);
+    mi[RVK_M_FOG_R] = fbits(d->fog_color.f[0]);
+    mi[RVK_M_FOG_G] = fbits(d->fog_color.f[1]);
+    mi[RVK_M_FOG_B] = fbits(d->fog_color.f[2]);
+    mi[RVK_M_AA_RESOLVE] = d->aa_resolve;
     return true;
 }
 
@@ -390,6 +425,14 @@ void rvk_dirty_ranges(R5xxVkDrawReq *req, const R5xxRaster *r,
     if (y0 < 0) {
         y0 = 0;
     }
+    if (r->d.aa_resolve) {
+        /* a resolve writes only the target, but reads color buffer 0 the
+         * way color writes read their destination: its range too, so the
+         * GPU's copy of it is brought up to date (it comes back unchanged) */
+        add_range(req, &r->rt.cbuf[0], m, y0, y1);
+        add_range(req, &r->d.resolve, m, y0, y1);
+        return;
+    }
     for (n = 0; n < R5XX_MAX_COLOR_BUFS && n < 4; n++) {
         if (r->rt.cbuf_enabled[n]) {
             add_range(req, &r->rt.cbuf[n], m, y0, y1);
@@ -424,7 +467,9 @@ char *rvk_frag_prefix(bool has_f64)
       RVK_FK_UNORM, RVK_FK_F16, RVK_FK_F32);
     P("#define RVK_FK_YUV422 %uu\n#define RVK_FK_AYUV444 %uu\n", RVK_FK_YUV422, RVK_FK_AYUV444);
     P("#define RVK_SF_YUV_TO_RGB %uu\n#define RVK_SF_YVYU %uu\n", RVK_SF_YUV_TO_RGB, RVK_SF_YVYU);
-    P("#define RVK_SF_3D %uu\n", RVK_SF_3D);
+    P("#define RVK_SF_3D %uu\n#define RVK_SF_DXTC_SWIZZLE %uu\n", RVK_SF_3D, RVK_SF_DXTC_SWIZZLE);
+    P("#define RVK_FK_DXT1 %uu\n#define RVK_FK_DXT3 %uu\n#define RVK_FK_DXT5 %uu\n",
+      RVK_FK_DXT1, RVK_FK_DXT3, RVK_FK_DXT5);
     P("#define RVK_CF_ENABLED %uu\n#define RVK_CF_BGRA %uu\n#define RVK_CF_FLOAT %uu\n",
       RVK_CF_ENABLED, RVK_CF_BGRA, RVK_CF_FLOAT);
     P("#define RVK_ZF_Z16 %uu\n#define RVK_ZF_STENCIL %uu\n", RVK_ZF_Z16, RVK_ZF_STENCIL);
@@ -459,7 +504,10 @@ char *rvk_frag_prefix(bool has_f64)
             M(RVK_M_SC_X0), M(RVK_M_SC_Y0), M(RVK_M_SC_X1), M(RVK_M_SC_Y1),
             M(RVK_M_CLIP_RULE), M(RVK_M_CL_X0), M(RVK_M_CL_Y0), M(RVK_M_CL_X1),
             M(RVK_M_CL_Y1), M(RVK_M_CMASK_INDEP), M(RVK_M_ZPASS_SLOT),
-            M(RVK_M_DEPTH_FROM_SHADER),
+            M(RVK_M_DEPTH_FROM_SHADER), M(RVK_M_FOG_EN), M(RVK_M_FOG_MODE),
+            M(RVK_M_FOG_SEL), M(RVK_M_FOG_SCALE), M(RVK_M_FOG_OFFSET),
+            M(RVK_M_FOG_FACTOR), M(RVK_M_FOG_R), M(RVK_M_FOG_G), M(RVK_M_FOG_B),
+            M(RVK_M_AA_RESOLVE),
 #undef M
         };
         for (i = 0; i < (int)(sizeof(m) / sizeof(m[0])); i++) {

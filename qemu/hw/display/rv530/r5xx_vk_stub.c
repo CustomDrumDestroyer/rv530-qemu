@@ -32,6 +32,35 @@ bool r5xx_vk_pending(const R5xxVk *vk)
     return false;
 }
 
+bool r5xx_vk_recording(const R5xxVk *vk)
+{
+    return false;
+}
+
+void r5xx_vk_set_done_fn(R5xxVk *vk, R5xxVkDoneFn fn)
+{
+}
+
+bool r5xx_vk_kick(R5xxVk *vk)
+{
+    return false;
+}
+
+uint64_t r5xx_vk_finish(R5xxVk *vk)
+{
+    return 0;
+}
+
+bool r5xx_vk_inflight(const R5xxVk *vk)
+{
+    return false;
+}
+
+bool r5xx_vk_batch_done(R5xxVk *vk)
+{
+    return false;
+}
+
 void r5xx_vk_stats(const R5xxVk *vk, uint64_t *draws, uint64_t *batches,
                    uint64_t *pipelines)
 {
