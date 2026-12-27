@@ -189,7 +189,7 @@ fi
 # for it, which takes drops from scripts/dnd/dnd-send.py on work/dnd.sock.
 if [ "${DND:-0}" = 1 ]; then
     DNDFWD="${DNDFWD:-},guestfwd=tcp:10.0.2.100:7650-cmd:python3 '$HERE/../scripts/dnd/dnd-host.py' '$W/dnd.sock'"
-    # the GTK or Cocoa window hands drops to dnd-send.py (qemu/patches/0003,
+    # the GTK or Cocoa window passes drops to dnd-send.py (qemu/patches/0003,
     # 0006)
     export RV530_DND_SEND=$HERE/../scripts/dnd/dnd-send.py RV530_DND_SOCK=$W/dnd.sock
 fi

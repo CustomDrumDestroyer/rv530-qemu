@@ -124,7 +124,7 @@ typedef struct RvkVertex {           /* 416 bytes */
     float flat[RVK_MAX_INPUTS][4];   /* provoking vertex values */
 } RvkVertex;
 
-/* Hazard / dirty ranges of GART memory live above this offset. */
+/* Hazard / dirty ranges of GART memory are above this offset. */
 #define RVK_GART_SPACE  (1ull << 40)
 
 /* ---- host API ---- */

@@ -8,8 +8,8 @@ slirp runs this once per guest connection (sl-vm.sh with DND=1):
 stdin/stdout are the TCP connection of the guest agent (RV530Agent).  It
 listens on the unix socket SOCK for requests from dnd-send.py (run by the
 QEMU GTK window, or by hand) and talks to the agent.  The guest can only
-ever receive what a request names, and can only send what it announced as
-being dragged.
+ever receive the files listed in a request, and can only send what it
+announced as being dragged.
 
 Agent protocol (lines are UTF-8, paths percent-encoded):
     agent -> host   HELLO 1
@@ -33,7 +33,7 @@ runs them with its main loop blocked, and the agent's connection is a
 slirp guestfwd served by that same loop, so a GET from inside them would
 deadlock the VM.  Instead the dragged files are copied to the host as soon
 as the agent announces the drag (prefetch); drag-query reports the drag
-only once that copy is complete, and fetch hands out the copy.
+only once that copy is complete, and fetch returns the copy.
 """
 import json, os, queue, shutil, socket, stat, sys, tempfile, threading, urllib.parse
 

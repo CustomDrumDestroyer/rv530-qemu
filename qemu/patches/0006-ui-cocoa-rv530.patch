@@ -3,7 +3,7 @@ Subject: [PATCH] ui/cocoa: drag and drop, Resize Guest with Window (rv530)
 
 The Cocoa side of 0003 and 0004, for macOS hosts:
 - with RV530_DND_SEND set (snowleopard/sl-vm.sh DND=1), files dropped on
-  the window are handed to "CMD --at X,Y PATH..." with the drop point in
+  the window are passed to "CMD --at X,Y PATH..." with the drop point in
   guest pixels; when the pointer leaves the window with the button held
   while the guest drags files ("CMD --query"), a host drag starts whose
   file URLs come from "CMD --fetch", and when it ends the guest's drag is
@@ -217,7 +217,7 @@ The Cocoa side of 0003 and 0004, for macOS hosts:
 +/*
 + * rv530 drag and drop (qemu/patches/0006, as 0003 does for GTK): with
 + * RV530_DND_SEND set to a command (rv530's scripts/dnd/dnd-send.py), files
-+ * dropped on the window are handed to "CMD --at X,Y PATH..." with the drop
++ * dropped on the window are passed to "CMD --at X,Y PATH..." with the drop
 + * point in guest pixels; a guest agent delivers them there.
 + */
 +- (NSDragOperation) draggingEntered:(id<NSDraggingInfo>)sender

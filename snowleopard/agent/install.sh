@@ -14,7 +14,7 @@ DEST="$HOME/Library/Application Support/RV530Agent"
 PLIST="$HOME/Library/LaunchAgents/org.rv530.agent.plist"
 LABEL=org.rv530.agent
 
-# Commands in the user's GUI (Aqua) session: LaunchAgents live there, and
+# Commands in the user's GUI (Aqua) session: LaunchAgents run there, and
 # an ssh session has its own bootstrap namespace, where load/unload find
 # nothing ("nothing found to load").  Over ssh, enter the namespace of the
 # user's Dock (sudo: bsexec into another process needs root).

@@ -140,7 +140,7 @@ static bool rv530_gart_lookup(RV530State *s, uint32_t addr, uint64_t *phys,
     uint32_t pte;
     uint8_t *p;
 
-    /* the page table itself normally lives in VRAM */
+    /* the page table itself is normally in VRAM */
     p = rv530_gpu_map(s, pte_addr, 4, false);
     if (!p) {
         return false;

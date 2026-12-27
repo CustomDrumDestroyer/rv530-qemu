@@ -485,7 +485,7 @@ static void test_triangle_coverage(void)
                 dump_maps(got, exp, FB_W, FB_H);
                 return;
             }
-            /* every covered pixel must carry the attribute color */
+            /* every covered pixel must have the attribute color */
             for (i = 0; i < FB_W * FB_H; i++) {
                 if (exp[i] && rd32(CB0_OFF + i * 4) != 0xffffffffu) break;
             }

@@ -1,6 +1,6 @@
 /*
  * Minimal replacements for the few Mesa util symbols the r300 shader
- * compiler references but which would otherwise drag in the whole of
+ * compiler references but which would otherwise need all of
  * src/util (u_debug.c, log.c, os support ...).
  *
  * Part of rc_compile (tools/mesa-rc), not Mesa.

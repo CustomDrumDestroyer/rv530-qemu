@@ -466,7 +466,7 @@ static bool setup_cbuf(R5xxRaster *r, int n, char *err, size_t errlen)
     }
 
     /* US_OUT_FMT refines the 16/32-bit formats (float vs integer) and
-     * carries the shader -> memory swizzle.  With multiwrite replication
+     * has the shader -> memory swizzle.  With multiwrite replication
      * the extra buffers are marked UNUSED and take buffer 0's swizzle. */
     out_fmt = g->us_out_fmt[n];
     if (n > 0 && d->num_multiwrites > 1) {
@@ -496,7 +496,7 @@ static bool setup_cbuf(R5xxRaster *r, int n, char *err, size_t errlen)
     d->cbuf_bgra[n] = format_is_bgra(fmt);
     d->cbuf_float[n] = format_is_float(fmt);
 
-    /* Swizzle: Cp_SEL (0 = A, 1 = R, 2 = G, 3 = B) names the shader
+    /* Swizzle: Cp_SEL (0 = A, 1 = R, 2 = G, 3 = B) selects the shader
      * channel stored in memory component p.  Memory component p holds
      * canonical channel pos[p]. */
     {

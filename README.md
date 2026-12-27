@@ -43,22 +43,25 @@ The repository also has the other parts that a Snow Leopard VM needs:
 
 In a Mac OS X 10.6.8 guest:
 
-- **Desktop:** Quartz Extreme (translucency, shadows, Exposé, Dashboard, Cover
-  Flow, Front Row) at up to 2560x1600.
-- **Graphics apps:** OpenGL (Chess, Grapher, screen savers), Core Image
-  filters, Quartz Composer, and QuickTime video.
-- **Host integration:** sound. With the optional guest agent, also drag and
-  drop, clipboard sync, and resizing of the guest when you resize the window.
-- **Linux guests:** the in-kernel `radeon` driver (KMS, fbcon, X with EXA and
+- The desktop runs with Quartz Extreme (translucency, shadows, Exposé,
+  Dashboard, Cover Flow, Front Row) at up to 2560x1600.
+- OpenGL (Chess, Grapher, screen savers), Core Image filters, Quartz Composer,
+  and QuickTime video work.
+- Sound works. With the optional guest agent, drag and drop, clipboard sync,
+  and resizing of the guest when you resize the window also work.
+
+Other guests:
+
+- Linux runs with the in-kernel `radeon` driver (KMS, fbcon, X with EXA and
   3D compositing).
-- **Mac OS X 10.7.5 (Lion):** installs and runs with Quartz Extreme and Core
-  Image (Mission Control, Launchpad). See
+- Mac OS X 10.7.5 (Lion) installs and runs with Quartz Extreme and Core Image
+  (Mission Control, Launchpad). See
   [snowleopard/README.md](snowleopard/README.md#mac-os-x-107-lion).
-- **Mac OS X 10.5 (Leopard):** installs and runs with Quartz Extreme and Core
+- Mac OS X 10.5 (Leopard) installs and runs with Quartz Extreme and Core
   Image. It uses the 32-bit kernel. See
   [snowleopard/README.md](snowleopard/README.md#mac-os-x-105-leopard).
 
-**Experimental:** a second device, `radeon-hd5770`, emulates an ATI Radeon
+A second, experimental device, `radeon-hd5770`, emulates an ATI Radeon
 HD 5770 (Evergreen). Mac OS X 10.6, 10.7, and OS X 10.9 (Mavericks) run on it
 with Quartz Extreme and Core Image. The vertex shaders, the pixel shaders, and
 the compute shaders (OpenCL in 10.9) run on the host GPU. It uses its own
@@ -235,7 +238,7 @@ Guest with Window as the GTK window.
 
 The scripts do these tasks on a Mac:
 
-- **Under TCG (Apple silicon):**
+- Under TCG (Apple silicon):
   - They set an explicit core topology.
   - They set a 1.2 GHz TSC (`qemu/patches/0005`). At 1 GHz, 10.6 panics when
     it builds its commpage.
@@ -247,11 +250,11 @@ The scripts do these tasks on a Mac:
     nanoseconds in a signed `int`. Above approximately 2.1 s, the value
     becomes negative. Then 10.6 panics with "clear_wait_internal: deadlock"
     at the first wait-queue lock that two vCPUs both try to get.
-- **Under Hypervisor.framework (Intel):**
+- Under Hypervisor.framework (Intel):
   - They use the KVM CPU model without the options that only KVM has.
   - They use `qemu/patches/0008`. Without it, QEMU stops on an assertion when
     the kernel of 10.6 starts to control the std VGA display.
-- **MoltenVK:**
+- For MoltenVK:
   - Mac GPUs have no 64-bit floats. Thus the device calculates depth exactly
     with 32-bit floats.
   - MoltenVK can call `abort()` while it examines a Metal device that is not
@@ -341,11 +344,11 @@ qemu-system-x86_64 -M q35 -accel kvm -m 4G -vga none \
     -display gtk ...
 ```
 
-- **Mac OS X 10.6:** use `snowleopard/sl-vm.sh`. It sets all the other items
+- For Mac OS X 10.6, use `snowleopard/sl-vm.sh`. It sets all the other items
   that the guest needs (see [snowleopard/README.md](snowleopard/README.md)).
   It puts the card behind a conventional `pci-bridge`. The guest does not
   service the interrupt of a PCIe root port that shares the line of the card.
-- **Linux guests:** put the card behind a `pcie-root-port`, as the example
+- For Linux guests, put the card behind a `pcie-root-port`, as the example
   shows. The `radeon` driver uses the PCIe GART only when the card is a PCIe
   endpoint. The card must be the only VGA device. The guest needs the R520 CP
   microcode, `radeon/R520_cp.bin`, from the linux-firmware package.
@@ -414,7 +417,7 @@ MoltenVK, `tests/vk` does not run its tests and shows the reason.
 
 The screenshots come from the emulated Radeon X1600 on the Vulkan backend.
 The exception is OS X 10.9 (Mavericks), which runs on the experimental Radeon
-HD 5770. Each subsection names the guest. [docs/EVERGREEN.md](docs/EVERGREEN.md)
+HD 5770. Each subsection gives the guest. [docs/EVERGREEN.md](docs/EVERGREEN.md)
 has more screenshots of the HD 5770.
 
 ### Linux
@@ -511,8 +514,8 @@ feedback and blur.
 We welcome contributions. Fork the repository and open a pull request. We
 especially want help with these items:
 
-1. **Better support for macOS and Apple silicon hosts**
-2. **Support for Windows hosts**, which does not exist now
+1. Better support for macOS and Apple silicon hosts
+2. Support for Windows hosts, which does not exist now
 
 [CONTRIBUTING.md](CONTRIBUTING.md) tells you where to start on these two items,
 how to report bugs, and how to send changes.

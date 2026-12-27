@@ -29,21 +29,21 @@ useful:
 
 ### 2. Support for Windows hosts
 
-Windows is not supported now. As far as we know, nobody tried it. Thus this is
+Windows is not supported now. We do not know of any earlier attempt. Thus this is
 a new port, and we do not know how far Snow Leopard can get. A port must change
 at least these areas:
 
-- **Acceleration:** `snowleopard/host.sh` selects only KVM,
+- `snowleopard/host.sh` selects only KVM,
   Hypervisor.framework, or TCG. The Windows accelerator of QEMU (WHPX) is the
   obvious candidate. TCG is the fallback.
-- **Build:** `scripts/setup-qemu.sh`, `build-ovmf.sh`, and `make-opencore.sh`
+- `scripts/setup-qemu.sh`, `build-ovmf.sh`, and `make-opencore.sh`
   are bash scripts. They have branches only for Linux and macOS.
-- **Launcher:** `snowleopard/sl-vm.sh` is also bash. It uses Unix sockets for
+- The launcher, `snowleopard/sl-vm.sh`, is also bash. It uses Unix sockets for
   QMP and the clipboard.
-- **Guest agent channels:** `scripts/dnd/` uses `AF_UNIX` sockets. Drag and drop
+- The guest agent channels in `scripts/dnd/` use `AF_UNIX` sockets. Drag and drop
   and clipboard sync also need a Windows UI on the host side. The patches in
   `qemu/patches/` change only the GTK and Cocoa windows of QEMU.
-- **Device:** the Vulkan backend (`r5xx_vk.c`) needs Vulkan 1.3 with
+- The Vulkan backend (`r5xx_vk.c`) needs Vulkan 1.3 with
   `VK_EXT_external_memory_host` and fragment shader interlock. We built it only
   for Linux and macOS.
 

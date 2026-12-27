@@ -449,7 +449,7 @@ static void ref_math(Trial *t, int trial)
     const r5xx_vec4 *c = t->consts;
     float nl, nh, p, x, fl, l;
 
-    /* shape the inputs: LIT needs N.L, N.H and a power */
+    /* adjust the inputs: LIT needs N.L, N.H and a power */
     in[1] = r5xx_vec4_make(frand(-1.0f, 1.0f), frand(0.05f, 1.0f),
                            frand(-5.0f, 5.0f), frand(-20.0f, 20.0f));
     if (trial == 0) {
@@ -1062,7 +1062,7 @@ static void test_hand_me_ops(void)
 
 /*
  * R500 dual math, as in Apple's fixed-function lighting programs: a vector op
- * whose third source word carries a scalar RSQ into an alt temp.
+ * whose third source word encodes a scalar RSQ into an alt temp.
  *   t4.w = dot(L, L)                        (L = i0 = (3, 4, 0), |L|^2 = 25)
  *   t0.w = dot(N, N)  ||  a0.x = rsq(t4.w)  (N = i1 = (0, 2, 0))
  *   t2   = c0 * 1     ||  a0.w = rsq(t0.w)

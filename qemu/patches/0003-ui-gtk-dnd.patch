@@ -4,7 +4,7 @@ Subject: [PATCH] ui/gtk: drag and drop files to and from the rv530 guest agent
 Drag and drop with the Snow Leopard guest agent, when
 RV530_DND_SEND is set (snowleopard/sl-vm.sh DND=1 sets it to
 scripts/dnd/dnd-send.py):
-- files dropped on the display are handed to "CMD --at X,Y PATH..." with
+- files dropped on the display are passed to "CMD --at X,Y PATH..." with
   the drop point in guest pixels;
 - when the pointer leaves the window with the button held while the guest
   drags files ("CMD --query"), a host drag starts; its data comes from
@@ -79,7 +79,7 @@ scripts/dnd/dnd-send.py):
 +/*
 + * Drag and drop from the host: with RV530_DND_SEND set to a command
 + * (rv530's scripts/dnd/dnd-send.py), files dropped on the window are
-+ * handed to it with the guest pixel position, "CMD --at X,Y PATH...";
++ * passed to it with the guest pixel position, "CMD --at X,Y PATH...";
 + * a guest agent delivers them there.
 + */
 +static void gd_drag_data_received(GtkWidget *widget, GdkDragContext *ctx,

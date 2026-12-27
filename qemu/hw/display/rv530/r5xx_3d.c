@@ -1545,7 +1545,7 @@ static void gfx_rs_setup(RV530State *s, RsCtx *rs, R5xxRaster *r,
      * alpha (Apple's fixed function writes the factor there: COLOR1's, the
      * specular colour), not from fragment input n.  The RS need not route
      * that colour to the fragment shader at all (an untextured, unlit quad
-     * routes only colour 0), so carry it in the last input, which nothing
+     * routes only colour 0), so pass it in the last input, which nothing
      * else uses then.  (Reading input n gave 0, full fog: the near shadow
      * quads of Redline came out in the fog colour.) */
     rs->fog_input = -1;
@@ -1625,7 +1625,7 @@ static void gfx_to_window(RV530State *s, const RsCtx *rs, const GfxVert *v,
     int i;
 
     if (vte & VTE_XY_FMT) {
-        /* already in window space; w0 may carry 1/w */
+        /* already in window space; w0 may be 1/w */
         iw = 1.0f;
         o->w = (vte & VTE_W0_FMT) ? (w != 0.0f ? 1.0f / w : 1.0f) : 1.0f;
     } else {
@@ -2018,7 +2018,7 @@ static void gfx_run_prims(RV530State *s, DrawCtx *dcp, uint32_t prim,
 #undef V
 }
 
-/* CPU-path draw, on the worker pool when it is worth it (see cpool) */
+/* CPU-path draw, on the worker pool when the draw is large enough (see cpool) */
 static void gfx_cpu_draw(RV530State *s, DrawCtx *dc, uint32_t prim,
                          const VtxSource *src, const uint32_t *idx, uint32_t n)
 {

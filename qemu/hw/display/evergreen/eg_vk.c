@@ -2120,7 +2120,7 @@ static bool ranges_overlap(uint64_t a, uint64_t al, uint64_t b, uint64_t bl)
  * of render targets is ordered by the fragment interlock; everything else
  * needs a barrier: sampling memory written earlier (RAW), writing memory
  * sampled earlier (WAR), and writing memory written earlier through a
- * differently shaped binding (WAW across surfaces).
+ * binding with a different layout (WAW across surfaces).
  */
 static bool needs_barrier(EgVk *vk, const EgVkDrawReq *req)
 {
@@ -3219,7 +3219,7 @@ static void record_copy_back(EgVk *vk)
 }
 
 /*
- * End the recording batch and hand it to the GPU without waiting.  The
+ * End the recording batch and submit it to the GPU without waiting.  The
  * next batch records into the other frame (waiting for it first if the
  * GPU still runs it).  With the VRAM mirror the copy back needs the
  * results, so that path waits (eg_vk_flush).
@@ -3338,7 +3338,7 @@ uint64_t eg_vk_flush(EgVk *vk)
 /*
  * Occlusion queries: draws add their passing pixels to counts[zslot].  A
  * ZPASS_DONE event closes the slot (the device takes it once the batch has
- * completed) and moves new draws to the next slot.
+ * completed) and new draws use the next slot.
  */
 uint32_t eg_vk_zpass_slot(const EgVk *vk)
 {

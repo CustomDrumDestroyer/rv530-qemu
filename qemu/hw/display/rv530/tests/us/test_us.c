@@ -244,7 +244,7 @@ static void prog_finish(Prog *pr)
     pr->p.code[(pr->n - 1) * 6] |= 1 << 2;    /* TEX_SEM_WAIT on last */
 }
 
-/* Common instruction shapes. */
+/* Common instruction forms. */
 
 /* temp dst = src (MAD src * 1 + 0, all channels) */
 static Alu alu_mov(int dst, Src src)
@@ -860,7 +860,7 @@ static void test_loop_continue_rep_al(void)
     /* alu_result = (t0.x - limit) >= 0 : MAD t0.x*1 + (-in1.x) */
     a = alu_result_x(T(0), CMP_GE); a.rgb_src[2] = T(1 + 0); a.rgb_src[2] = T(1);
     a.rgb_src[2] = (Src){ K_T, 1, 0 };
-    /* careful: in1 lives in temp 1, which we overwrote; use temp 3 copy below */
+    /* careful: in1 is in temp 1, which we overwrote; use temp 3 copy below */
     pr.n--;
     a = alu_mov(3, T(1)); prog_alu(&pr, &a);         /* placeholder, fixed up: we need in1 before t1 is cleared */
     pr.n--;

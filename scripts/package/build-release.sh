@@ -106,7 +106,7 @@ Darwin)
     mkdir -p "$PKG/lib"
     cp "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$MVK")" "$PKG/lib/libMoltenVK.dylib"
     chmod 755 "$PKG/lib/libMoltenVK.dylib"
-    # MoltenVK's own driver manifest, pointed at the bundled library
+    # MoltenVK's own driver manifest, with the path of the bundled library
     # (the loader reads a relative library_path from the manifest's folder)
     JSON=
     for j in /opt/local/share/vulkan/icd.d/MoltenVK_icd.json \

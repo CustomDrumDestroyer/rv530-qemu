@@ -12,11 +12,11 @@ scripts and documentation of this repository.
 
 **Changes in this release:**
 
-- **Windows hosts (experimental).** QEMU with the rv530 and the HD 5770 builds
-  in MSYS2 (UCRT64), and a release package for Windows is new. `sl-vm.sh`,
+- Windows hosts have experimental support. QEMU with the rv530 and the HD 5770
+  builds in MSYS2 (UCRT64), and a release package for Windows is new. `sl-vm.sh`,
   `make-opencore.sh`, and `slctl.py` run in the MSYS2 shell. QMP uses TCP on
   Windows. The README section "Windows hosts" tells how to start.
-- **`make-opencore.sh`** no longer needs `unzip`.
+- `make-opencore.sh` no longer needs `unzip`.
 
 We tested Windows in a Windows 10 virtual machine without a GPU, with
 Mac OS X 10.6.8 under TCG inside it. The CPU path gives correct results there.
@@ -26,17 +26,17 @@ Unpack a package and follow `snowleopard/README.md` from step 2. `sl-vm.sh`
 uses the emulator, firmware, and option ROM of the package. Thus you do not
 need to build anything. The macOS packages contain MoltenVK.
 
-**Sound on Linux:** `AUDIO=usb` plays through PulseAudio or ALSA. PulseAudio
+On Linux, `AUDIO=usb` plays sound through PulseAudio or ALSA. PulseAudio
 works on PipeWire desktops that have the PulseAudio client library.
 
-**macOS:** the packages are not notarized. Thus Gatekeeper blocks them at
+The macOS packages are not notarized. Thus Gatekeeper blocks them at
 first. After you unpack a package, run `xattr -dr com.apple.quarantine
 rv530-qemu-*-macos-*` one time.
 
-**Tests of these packages:** GitHub runners build each package and do a smoke
+GitHub runners build each package and do a smoke
 test on it. The smoke test starts the emulator and initializes the emulated
 card. The Linux package also gets this test on five distributions in clean
-containers. Nobody booted these packages into Snow Leopard. Nobody tested the
+containers. We did not boot these packages into Snow Leopard. We did not test the
 Vulkan backend on the GPU of an Intel Mac.
 
 `THIRD-PARTY-NOTICES.md` in each package lists the bundled libraries and their

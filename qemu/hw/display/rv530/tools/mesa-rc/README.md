@@ -1,4 +1,4 @@
-# rc_compile — Mesa r300/r500 shader compiler as a command-line tool
+# rc_compile: Mesa r300/r500 shader compiler as a command-line tool
 
 `rc_compile` puts the Mesa r300 Gallium shader compiler in a command-line
 tool. This is the `rc_*` / `r3xx_compile_*` code under

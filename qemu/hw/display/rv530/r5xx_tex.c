@@ -886,7 +886,7 @@ static void apply_swizzle(const R5xxTexSampler *s, const float raw_in[4],
          s->hw_format == R300_TX_FORMAT_DXT5) &&
         !(s->raw[4] & R500_TXFORMAT_MSB)) {
         /*
-         * The channel order the TX unit hands DXT texels to the swizzle in.
+         * The channel order in which the TX unit gives DXT texels to the swizzle.
          * The decoders above give R, G, B, A.
          *
          * With R400_DXTC_SWIZZLE_ENABLE (Mesa sets it on R400/R500, with

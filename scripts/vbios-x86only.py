@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep only the legacy x86 image of a multi-image PCI option ROM.
 
-Apple's HD 5770 VBIOS carries an EFI (EBC) driver after the x86 image that
+Apple's HD 5770 VBIOS contains an EFI (EBC) driver after the x86 image that
 crashes OVMF's EbcDxe; Snow Leopard only needs the x86 image.
 
     vbios-x86only.py AppleHD_5770_1024_MB.rom AppleHD_5770_1024_MB-x86only.rom

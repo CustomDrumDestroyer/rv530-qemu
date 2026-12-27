@@ -74,7 +74,7 @@ typedef struct VkTexEntry {
 void eg_gfx_reset(EvergreenState *s)
 {
     EgGfx *g = s->gfx;
-    /* the host side lives on across resets */
+    /* the host side is kept across resets */
     EgVk *vk = g->vk;
     MemoryRegion *sysram = g->vk_sysram;
     GHashTable *ps_cache = g->ps_cache, *cs_cache = g->cs_cache;

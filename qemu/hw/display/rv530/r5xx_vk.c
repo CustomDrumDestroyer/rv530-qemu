@@ -1809,7 +1809,8 @@ static void begin_batch(R5xxVk *vk)
     };
     if (vk->inflight) {
         /* the device finishes it first (it publishes the fences); this is
-         * only a safety net: keep its occlusion count for the next flush */
+         * only in case it did not: keep its occlusion count for the next
+         * flush */
         vk->zpass_acc += finish_batch(vk);
     }
     vkBeginCommandBuffer(vk->cmd, &bi);
@@ -1848,7 +1849,7 @@ static void sampler_range(const RvkSampler *sp, uint64_t *lo, uint64_t *len)
  * of render targets is ordered by the fragment interlock; everything else
  * needs a barrier: sampling memory written earlier (RAW), writing memory
  * sampled earlier (WAR), and writing memory written earlier through a
- * differently shaped binding (WAW across surfaces).
+ * binding with a different layout (WAW across surfaces).
  */
 static bool needs_barrier(R5xxVk *vk, const R5xxVkDrawReq *req)
 {
