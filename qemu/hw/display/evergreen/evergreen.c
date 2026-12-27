@@ -123,7 +123,7 @@ static EgMemKind eg_translate(EvergreenState *s, uint64_t addr, uint64_t *out,
         uint64_t pte = 0, pv;
         uint64_t ptk;
 
-        /* the page table lives in VRAM */
+        /* the page table is in VRAM */
         if (eg_translate(s, pte_addr, &pv, &ptk) != EG_MEM_VRAM || ptk < 8) {
             return EG_MEM_NONE;
         }

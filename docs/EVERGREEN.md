@@ -187,21 +187,21 @@ GPU through MoltenVK. We tested Snow Leopard (10.6.8) on an Apple M4:
 Metal does not have some features that the backend uses on other GPUs. On
 MoltenVK the backend does these things differently:
 
-- **No float64.** Apple GPUs do not have it. The template then uses exact
+- Apple GPUs have no float64. The template then uses exact
   32-bit code for the integer reciprocals, the normalization of vertex
   formats, and the rounding of color writes (`EVK_HAS_F64` is not set).
-- **No per-vertex fragment inputs** (`pervertexEXT`). The pixel shader reads
-  the three corners of its triangle from buffers instead
+- Metal has no per-vertex fragment inputs (`pervertexEXT`). The pixel
+  shader reads the three corners of its triangle from buffers instead
   (`EVK_NO_PERVERTEX`). The CPU vertex shader path reads them from the vertex
   buffer. The GPU vertex shader draws without an index buffer: each corner
   gets its own invocation, reads its index, and writes its outputs to a
   buffer. A flat input gives the slot of the first corner.
-- **Portability.** The instance enables portability enumeration, the device
+- The instance enables portability enumeration, the device
   enables `VK_KHR_portability_subset`, and Metal fast math is off.
-- **Names.** Some function names of the template are also names in the Metal
+- Some function names of the template are also names in the Metal
   standard library (`border_color`, `quad_any`, `wrap`, `rdn`, `wrn`). They
   have the prefix `evk_`.
-- **Cull state.** MoltenVK did not always apply a dynamic cull mode or front
+- MoltenVK did not always apply a dynamic cull mode or front
   face that was equal to the last one set. Then the GPU culled a quad that
   the guest draws, and old content stayed (the menu bar clock showed old
   digits under new ones). On MoltenVK, each draw first sets other values, so

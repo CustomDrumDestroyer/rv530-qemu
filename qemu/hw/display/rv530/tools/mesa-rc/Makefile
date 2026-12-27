@@ -114,7 +114,7 @@ $(BUILD)/rc $(BUILD)/util $(BUILD)/own:
 	mkdir -p $@
 
 # ---------------------------------------------------------------------------
-# Samples.  Each samples/NAME.rc carries its target in a "# target: ..." line
+# Samples.  Each samples/NAME.rc gives its target in a "# target: ..." line
 # (one of fs-r500, fs-r300, fs-r400, vs-r300, vs-r500) and optional extra
 # flags in a "# flags: ..." line.
 # ---------------------------------------------------------------------------

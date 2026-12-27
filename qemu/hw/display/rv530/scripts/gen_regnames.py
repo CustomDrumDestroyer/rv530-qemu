@@ -116,7 +116,7 @@ pcie = {0x10: "PCIE_TX_GART_CNTL", 0x11: "PCIE_TX_GART_BASE", 0x12: "PCIE_TX_GAR
         0x13: "PCIE_TX_GART_START_HI", 0x14: "PCIE_TX_GART_END_LO", 0x15: "PCIE_TX_GART_END_HI",
         0x16: "PCIE_TX_GART_ERROR", 0x17: "PCIE_TX_DISCARD_RD_ADDR_LO", 0x18: "PCIE_TX_DISCARD_RD_ADDR_HI",
         0xa2: "PCIE_LC_LINK_WIDTH_CNTL", 0xa4: "PCIE_LC_SPEED_CNTL"}
-# PLL indices from radeon_reg.h (RADEON_* with value < 0x40 in the PLL section) – hand list
+# PLL indices from radeon_reg.h (RADEON_* with value < 0x40 in the PLL section), hand list
 pll = {0x00: "CLK_PIN_CNTL", 0x01: "PPLL_CNTL", 0x02: "PPLL_REF_DIV", 0x03: "PPLL_DIV_0", 0x04: "PPLL_DIV_1",
        0x05: "PPLL_DIV_2", 0x06: "PPLL_DIV_3", 0x07: "VCLK_ECP_CNTL", 0x08: "HTOTAL_CNTL",
        0x09: "M_SPLL_REF_FB_DIV", 0x0a: "SPLL_CNTL", 0x0b: "SCLK_CNTL", 0x0c: "MPLL_CNTL", 0x0d: "MCLK_CNTL",

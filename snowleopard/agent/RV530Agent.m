@@ -377,7 +377,7 @@ static NSString *pct(NSString *s)
     if (result != NSDragOperationNone) {
         return [NSString stringWithFormat:@"ok dropped (operation %lu)", (unsigned long)result];
     }
-    /* nobody took it: put the files on the Desktop */
+    /* no target took it: put the files on the Desktop */
     for (NSString *f in dropFiles) {
         NSString *dst = [[NSHomeDirectory() stringByAppendingPathComponent:@"Desktop"]
                          stringByAppendingPathComponent:[f lastPathComponent]];

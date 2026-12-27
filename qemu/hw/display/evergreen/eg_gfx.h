@@ -170,7 +170,7 @@ void eg_gfx_init(EvergreenState *s);
 void eg_gfx_vk_init(EvergreenState *s);
 void eg_gfx_vk_fini(EvergreenState *s);
 /* finish the queued GPU work: before the CPU reads or writes GPU memory */
-/* run the queued GPU draws and wait for them; 'at' names the caller (EG_PROFILE) */
+/* run the queued GPU draws and wait for them; 'at': the caller (EG_PROFILE) */
 void eg_gfx_flush_at(EvergreenState *s, const char *at);
 #define EG_STR2(x) #x
 #define EG_STR(x) EG_STR2(x)

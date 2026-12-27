@@ -11,7 +11,7 @@
  * same bytes the guest sees, with Evergreen tiling done in the shader.
  *
  * The guest PS interpolates its inputs itself (INTERP_XY/ZW on the i/j
- * barycentrics in R0): VK_KHR_fragment_shader_barycentric hands the
+ * barycentrics in R0): VK_KHR_fragment_shader_barycentric gives the
  * shader each vertex's parameters and the hardware barycentrics, so the
  * translated program computes exactly what the guest asked for.
  *

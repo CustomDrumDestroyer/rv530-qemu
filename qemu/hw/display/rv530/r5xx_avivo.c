@@ -838,7 +838,7 @@ static void rv530_cursor_update(RV530Crtc *c, bool shape)
          * With an absolute pointing device the guest pointer is where QEMU
          * last put it, so pointer - top-left is the shape's hot spot.  Take
          * it once two updates agree (the host pointer may already have moved
-         * on while the guest draws), and hand it to the UI, which anchors
+         * on while the guest draws), and pass it to the UI, which anchors
          * the host cursor image at its hot spot.
          */
         ax = ay = -1;

@@ -76,7 +76,7 @@ You need these items:
 | ppcosxkvm and its QEMU fork (R300 work from the poweremu-qemu forks) | The R300 command processor, PVS, and fragment translation to Metal and Vulkan |
 | LegacyOSXKVM / DarwinKVM | An OVMF and OpenCore setup for Snow Leopard on QEMU that is known to work |
 
-**Guest media**: Snow Leopard 10.6.3 retail, the 10.6.8 combo update, and a
+The guest media are Snow Leopard 10.6.3 retail, the 10.6.8 combo update, and a
 Linux distribution that still contains the Mesa r300 driver.
 
 ## Phase 0: Base, layout, and tracing
@@ -118,7 +118,7 @@ and Vulkan backend. Build the tracing before any device logic.
    While you make the driver work, this shows the status bit that you do not
    emulate.
 
-**Exit criterion**: the empty device builds into `qemu-system-x86_64`, and the
+Exit criterion: the empty device builds into `qemu-system-x86_64`, and the
 replay of an R300 capture from the PPC side still renders.
 
 ## Phase 1: PCIe device skeleton
@@ -127,34 +127,34 @@ The device must have an ID that the Apple kexts match. It must have the BAR
 layout that the Linux `radeon` driver expects for R5xx. Its status registers
 must show an idle GPU.
 
-1. **Get the device ID from the kexts, not from memory.** On an installed
+1. Get the device ID from the kexts, not from memory. On an installed
    10.6.8 system, list each kext whose `IOPCIMatch` contains an ATI ID in the
    0x71xx range: `grep -l '0x71' /System/Library/Extensions/*/Contents/Info.plist`.
    Record which kexts match (framebuffer, `ATIRadeonX1000.kext`). Select an
    X1600 ID that all of them contain. We think that the Mobility X1600 in
    early Intel Macs is 1002:71C5. Check this against the plists and the Linux
    `radeon_pciids`.
-2. **Set an Apple subsystem vendor (106B)**. If possible, copy the subsystem
+2. Set an Apple subsystem vendor (106B). If possible, copy the subsystem
    ID from an `ioreg` dump of a real X1600 Mac.
-3. **Register a PCIe device** with a PCIe capability. It goes behind a root
+3. Register a PCIe device with a PCIe capability. It goes behind a root
    port on the `q35` machine.
-4. **Make the BARs** that the R5xx driver path expects:
+4. Make the BARs that the R5xx driver path expects:
    - BAR0: 64-bit prefetchable VRAM aperture, 256 MB, with a RAM MemoryRegion
      behind it.
    - BAR2: register MMIO, 64 KB. Linux maps the R5xx registers from BAR2.
    - BAR4: a small I/O BAR for legacy index/data access.
    - Expansion ROM BAR: the VBIOS image (Phase 4).
-5. **Build the register file** as a flat 64 KB array with read and write
+5. Build the register file as a flat 64 KB array with read and write
    hooks for each register. An unknown register keeps the written value, gives
    it back on a read, and makes one log entry.
-6. **Add indirect access** through `MM_INDEX`/`MM_DATA` at offsets 0x0/0x4.
+6. Add indirect access through `MM_INDEX`/`MM_DATA` at offsets 0x0/0x4.
    Also add the index/data pairs for MC and PCIe (Phase 2).
-7. **Report idle and size**: `RBBM_STATUS` with the GUI-active bit clear, and
+7. Report idle and size: `RBBM_STATUS` with the GUI-active bit clear, and
    `CONFIG_MEMSIZE` equal to the VRAM size.
-8. **Add legacy INTx first.** Add MSI later, only if a trace shows that a
+8. Add legacy INTx first. Add MSI later, only if a trace shows that a
    driver enables it.
 
-**Exit criterion**: `lspci -vv` in a Linux guest shows the card with the
+Exit criterion: `lspci -vv` in a Linux guest shows the card with the
 correct IDs and BARs. `radeon` probes the card and reads the memory size. It
 can fail at a later step.
 
@@ -163,14 +163,14 @@ can fail at a later step.
 Each GPU access goes through one function. This function changes a GPU (MC)
 address into host memory, for VRAM and for the PCIe GART.
 
-1. **Model the MC address space.** The driver puts VRAM and the GART window in
+1. Model the MC address space. The driver puts VRAM and the GART window in
    the address space of the GPU with MC registers. It gets to these registers
    through the MC indirect index/data pair. Get the exact register indices for
    RV530 from `rv515d.h` and `rv515.c`. RV515, RV530, and R520 are different
    here. Thus match one chip exactly.
-2. **Report MC idle.** Drivers poll an MC status register before they set the
+2. Report MC idle. Drivers poll an MC status register before they set the
    locations again. Always return idle.
-3. **Make the PCIe GART** that RV515/RV530 use. This is the RV370-style GART in
+3. Make the PCIe GART that RV515/RV530 use. This is the RV370-style GART in
    the Linux `rv370_pcie_gart_*` functions. The driver gets to it through the
    PCIe index/data pair:
    - Latch the GART base, start, and end registers and the control register.
@@ -178,14 +178,14 @@ address into host memory, for VRAM and for the PCIe GART.
      entry format in `rv370_pcie_gart_set_page`.
    - When the driver sets the TLB invalidate bit, remove all cached
      translations.
-4. **Write the translator**: `r5xx_mc_rw(dev, mc_addr, buf, len, is_write)`.
+4. Write the translator: `r5xx_mc_rw(dev, mc_addr, buf, len, is_write)`.
    For addresses in the framebuffer window, it gives VRAM bytes. For the GART
    window, it walks the GART. For all other addresses, it logs a fault.
-5. **Add a fast path** for the command processor and vertex fetch. It gives a
+5. Add a fast path for the command processor and vertex fetch. It gives a
    host pointer for a contiguous range if the range is fully in VRAM or in one
    GART page.
 
-**Exit criterion**: unit tests map random GART pages and read them back
+Exit criterion: unit tests map random GART pages and read them back
 through the translator. The Linux driver sets the MC locations and the GART
 without a timeout.
 
@@ -194,17 +194,17 @@ without a timeout.
 R5xx keeps the R300 command processor and PM4 packet format. Thus most of this
 phase moves the shared R300 code to the new device and threading model.
 
-1. **Accept microcode uploads and ignore them.** Drivers load CP microcode
+1. Accept microcode uploads and ignore them. Drivers load CP microcode
    through the CP microcode RAM registers. Linux uses `radeon/R520_cp.bin`.
    Apple supplies its own. Emulate the CP at a high level. Log only a hash of
    the upload.
-2. **Make the ring**: ring base, size (log2 in the ring control register),
+2. Make the ring: ring base, size (log2 in the ring control register),
    read and write pointers, and the read-pointer write-back address. Copy
    RPTR into guest memory each time it increases.
-3. **Run the CP on its own thread.** A write to the write pointer starts the
+3. Run the CP on its own thread. A write to the write pointer starts the
    thread. vCPU MMIO never waits for GPU work. While work is pending,
    `RBBM_STATUS` must report busy, because drivers poll it.
-4. **Parse PM4 packets**:
+4. Parse PM4 packets:
    - Type 0: register writes into the same register file that MMIO uses,
      including the one-register-write mode.
    - Type 2: padding.
@@ -212,17 +212,17 @@ phase moves the shared R300 code to the new device and threading model.
      array pointers, index buffers, wait-for-idle, NOP, and the Hyper-Z clear
      packets. Get the opcode values from the Mesa `r300_reg.h` and the Linux
      `r300d.h`.
-5. **Run indirect buffers.** On R300-family parts, the ring writes the IB base
+5. Run indirect buffers. On R300-family parts, the ring writes the IB base
    and size registers. Your write hook for the size register sends the buffer
    through the same parser.
-6. **Make fences and scratch registers**: scratch writes, scratch write-back
+6. Make fences and scratch registers: scratch writes, scratch write-back
    to memory when it is enabled, and the software interrupt.
-7. **Make interrupts** through `GEN_INT_CNTL`/`GEN_INT_STATUS` for the CP.
+7. Make interrupts through `GEN_INT_CNTL`/`GEN_INT_STATUS` for the CP.
    Use the AVIVO display interrupt registers (Phase 4) for vblank.
-8. **Log each type-3 opcode that the device does not handle**, with its
+8. Log each type-3 opcode that the device does not handle, with its
    payload. The Apple driver can use packets that Linux and Mesa never send.
 
-**Exit criterion**: the Linux `radeon` driver reports that its ring test and
+Exit criterion: the Linux `radeon` driver reports that its ring test and
 IB test passed.
 
 ## Phase 4: AVIVO display, VBIOS, and firmware console
@@ -285,7 +285,7 @@ code. The VBIOS is the part with the highest risk.
     linear framebuffer. Without it, `boot.efi` has no surface to draw on before
     the kexts load.
 
-**Exit criterion**: the Linux `radeon` KMS shows a console at native resolution
+Exit criterion: the Linux `radeon` KMS shows a console at native resolution
 from the EDID, and the hardware cursor works in X.
 
 ## Phase 5: Linux guest bring-up
@@ -315,7 +315,7 @@ here before you try it on Snow Leopard.
 6. Capture each scene that passes with the Phase 0 capture tool. Add it to
    the replay regression suite.
 
-**Exit criterion**: a desktop session runs on the emulated card, and the
+Exit criterion: a desktop session runs on the emulated card, and the
 selected subset of piglit passes.
 
 ## Phase 6: 3D state, vertex fetch, and vertex shaders
@@ -369,7 +369,7 @@ again, and add the additional R500 features.
 13. Build a CPU reference interpreter for PVS programs. Compare its outputs
     with the GPU path on captured draws.
 
-**Exit criterion**: the piglit vertex-program tests and `glxgears` give the
+Exit criterion: the piglit vertex-program tests and `glxgears` give the
 same images as the CPU reference path.
 
 ## Phase 7: R500 fragment shader translator
@@ -395,39 +395,39 @@ with the R300 ISA. Thus plan to write it new, against the Mesa encoder.
 
 **Build sequence**
 
-1. **Disassembler first.** Build the Mesa r300 compiler as a standalone tool.
-   Compile a corpus of ARB fragment programs and GLSL 1.20 shaders to R500
+1. Make the disassembler first. Build the Mesa r300 compiler as a standalone
+   tool. Compile a corpus of ARB fragment programs and GLSL 1.20 shaders to R500
    binaries. Your disassembler must decode them back to the same listing that
    Mesa makes.
-2. **CPU reference interpreter.** Run decoded programs on the CPU, one pixel
+2. Make a CPU reference interpreter. Run decoded programs on the CPU, one pixel
    at a time. It is slow, but its result is final. It helps you debug each
    later stage.
-3. **Lift to an IR** of vec4 temporaries, inputs, constants, and outputs, with
+3. Lift to an IR of vec4 temporaries, inputs, constants, and outputs, with
    explicit predicates.
-4. **Emit GLSL and compile it with shaderc** at first. Change to direct SPIR-V
+4. Emit GLSL and compile it with shaderc at first. Change to direct SPIR-V
    emission only if the compile time is a problem. Cache the compiled modules
    by program hash, on disk.
-5. **Control flow**: translate structured loops and branches directly. For
+5. For control flow, translate structured loops and branches directly. For
    unstructured flow, use a program-counter loop with a `switch`. Examine Core
    Image captures early. They show how much flow control the Apple compiler
    makes.
-6. **Transcendentals and special operations**: use exactly the same domains as
+6. For transcendentals and special operations, use exactly the same domains as
    the hardware. Examples: the input scaling of SIN and COS, and RCP/RSQ of
    zero. Use the Mesa lowering code as the reference for each operation.
-7. **Texture instructions** map to combined image samplers that you bind for
+7. Texture instructions map to combined image samplers that you bind for
    each draw. Make kill a `discard`. Make projected sampling explicit.
-8. **Outputs**: map the color outputs to a maximum of four render targets with
+8. Map the color outputs to a maximum of four render targets with
    the US output format registers. Handle depth writes.
-9. **Differential tests**: run each captured program through the CPU
+9. Do differential tests: run each captured program through the CPU
    interpreter and through the Vulkan path, with random inputs. Compare the
    results with a small tolerance.
 
-**Why Core Image puts load on this translator**: Core Image compiles its
-kernels into GPU fragment programs while it runs. Thus expect many long and
+Core Image puts load on this translator, because it compiles its kernels into
+GPU fragment programs while it runs. Thus expect many long and
 different shaders, many texture operations, and many changes in the shader
 cache.
 
-**Exit criterion**: the piglit ARB fragment program tests and GLSL 1.20
+Exit criterion: the piglit ARB fragment program tests and GLSL 1.20
 fragment tests pass on Linux. The differential tests agree on the full capture
 corpus.
 
@@ -483,7 +483,7 @@ cannot see a difference in compression.
     run a Vulkan occlusion query. Write the count into guest memory at the next
     sync point.
 
-**Exit criterion**: the piglit texturing, FBO, blending, and occlusion-query
+Exit criterion: the piglit texturing, FBO, blending, and occlusion-query
 tests pass, including floating-point targets.
 
 ## Phase 9: VRAM coherency and performance
@@ -529,14 +529,14 @@ record of which copy is current.
 12. Profile the QEMU process with `perf`. Profile the backend with the
     in-application capture API of RenderDoc.
 
-**Exit criterion**: the Linux desktop and the replay suite keep 60 fps at
+Exit criterion: the Linux desktop and the replay suite keep 60 fps at
 native resolution with eager write-back disabled. The image diffs of the
 replay suite show no regression.
 
 ## Phase 10: Snow Leopard bring-up
 
 Start this phase only after Linux passes Phases 5–9. From this point, the
-driver is a black box. Your traces are the only way to see into it.
+driver is a black box. You examine it through your traces.
 
 **Base VM**
 
@@ -588,7 +588,7 @@ driver is a black box. Your traces are the only way to see into it.
     Core Image Fun House filters, Quartz Composer compositions, and Chess.app.
 15. Capture each verified scene into the replay suite.
 
-**Exit criterion**: 10.6.8 meets the success criteria in the Overview.
+Exit criterion: 10.6.8 meets the success criteria in the Overview.
 
 ## Testing and debugging
 
@@ -614,9 +614,9 @@ the lowest cost that can see a regression finds it.
 - RenderDoc captures of the backend when an image is incorrect but the command
   stream seems correct.
 
-**Reference data when available**: `mmiotrace` captures from a real X1600
-under Linux settle disagreements about the init sequence and the behavior of
-status registers.
+When they are available, use `mmiotrace` captures from a real X1600 under Linux
+to resolve disagreements about the init sequence and the behavior of status
+registers.
 
 ## Milestones, risks, and open questions
 
@@ -640,19 +640,19 @@ Snow Leopard black-box phase.
 
 **Risks**
 
-- **Framebuffer and AtomBIOS init** can depend on behavior that has no
+- Framebuffer and AtomBIOS init can depend on behavior that has no
   documentation, or on properties from EFI that you cannot make again.
   Mitigation: get traces from real hardware and disassemble the kexts early.
-- **Packets or registers that only Apple uses** possibly do not occur in a
+- Packets or registers that only Apple uses possibly do not occur in a
   Linux or Mesa path. Mitigation: log unknown opcodes and disassemble the GL
   bundle.
-- **Unstructured flow control** in Core Image shaders can make you use the
+- Unstructured flow control in Core Image shaders can make you use the
   slow program-counter fallback. Mitigation: measure with real captures before
   you make it faster.
-- **Coherency bugs** cause corruption that occurs only sometimes and is
+- Coherency bugs cause corruption that occurs only sometimes and is
   difficult to make occur again. Mitigation: start with eager write-back, and
   keep it as a debug switch.
-- **Licensing**: never distribute a VBIOS dump or Apple binaries. Apple's
+- For licensing reasons, never distribute a VBIOS dump or Apple binaries. Apple's
   license for the Snow Leopard client does not permit virtualization. Its
   license for Snow Leopard Server does.
 

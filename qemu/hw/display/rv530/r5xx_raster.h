@@ -125,8 +125,8 @@ typedef struct R5xxRaster {
     /* per-input interpolation: bit i set = flat (no perspective, use
      * provoking vertex); derived from GA_COLOR_CONTROL and RS setup */
     uint32_t flat_inputs;
-    /* fog_routed: fog_input is the fragment input that carries the fog
-     * coordinate (GB_SELECT 0-3 name a vertex colour, whose alpha the fog
+    /* fog_routed: fog_input is the fragment input that has the fog
+     * coordinate (GB_SELECT 0-3 select a vertex colour, whose alpha the fog
      * unit takes before the RS routes, or drops, that colour; gfx_rs_setup
      * gives it the last input).  Clear (as a zeroed struct is): GB_SELECT's
      * Z and 1/W, or the input-index reading. */

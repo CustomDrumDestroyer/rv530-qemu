@@ -727,7 +727,7 @@ static uint32_t pack_float24(float f)
     return float24;
 }
 
-/* Value of a constant as the driver would upload it: immediates carry
+/* Value of a constant as the driver would upload it: immediates contain
  * their value; externals converted by --uniforms have it in the side table. */
 static bool const_value(const struct rc_constant *k, float v[4])
 {

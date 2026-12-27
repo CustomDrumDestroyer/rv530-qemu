@@ -3,7 +3,7 @@
  * QEMU device model, the standalone replay tool and the unit tests.
  *
  * Everything declared here must be usable without QEMU headers: only the
- * C standard library.  The QEMU-specific glue lives in rv530.c, r5xx_mc.c,
+ * C standard library.  The QEMU-specific glue is in rv530.c, r5xx_mc.c,
  * r5xx_cp.c and r5xx_avivo.c.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later

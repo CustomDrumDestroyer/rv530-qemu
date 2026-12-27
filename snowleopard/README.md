@@ -13,12 +13,12 @@ Image run on the emulated GPU. The host can be:
 This repository does not contain Apple software or Apple keys. You need these
 items:
 
-- **A Mac OS X 10.6 install DVD** image (`.iso`, or the raw HFS+ volume from
-  the DVD). Optionally, the **10.6.8 Combo Update** from Apple.
+- A Mac OS X 10.6 install DVD image (`.iso`, or the raw HFS+ volume from
+  the DVD). Optionally, the 10.6.8 Combo Update from Apple.
   - Apple's license for the Mac OS X 10.6 client does not permit running it
     in a virtual machine. Its license for Mac OS X Server 10.6 does. Make sure
     that you have a license that covers your use.
-- **The SMC key** (`OSK`) that the QEMU `isa-applesmc` device gives to the
+- The SMC key (`OSK`) that the QEMU `isa-applesmc` device gives to the
   guest. This is a string from Apple. The repository does not contain it. You
   must get it yourself. You can read it from the SMC of a real Mac.
 - A host: x86_64 Linux with KVM, or a Mac (see "macOS hosts" in the top-level
@@ -129,7 +129,7 @@ the software renderer. Expect `max diff 0`.
 | `SSHPORT` | The host port that forwards to ssh in the guest (default 2222, only on 127.0.0.1) |
 | `EXTRA` | More QEMU arguments |
 
-**ssh into the guest.** In the guest, turn on Remote Login in System
+To ssh into the guest, turn on Remote Login in its System
 Preferences → Sharing. Add your public key to `~/.ssh/authorized_keys` in the
 guest. By default, `sl-ssh.sh` uses `work/sl_key`.
 
@@ -155,7 +155,7 @@ EOF
 launchctl load -w /Library/LaunchDaemons/local.sshd.plist
 ```
 
-**The guest agent** needs Xcode 3.2 for its compiler. Xcode 3.2 is on the
+The guest agent needs Xcode 3.2 for its compiler. Xcode 3.2 is on the
 install DVD, under Optional Installs. Then run `scripts/agent-update.sh` on the
 host, or run `agent/install.sh` in the guest.
 

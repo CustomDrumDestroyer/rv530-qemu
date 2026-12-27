@@ -9,7 +9,7 @@
  * colors read back go to /tmp/gltexyuv.out, "name rrggbb".  Run under
  * rv530 vk-verify=on to compare the Vulkan backend with the CPU path.
  * Apple's driver picks the format from the type alone: 8_8 is YVYU422,
- * which reads bytes U Y0 V Y1 ('2vuy', what QuickTime hands iMovie), and
+ * which reads bytes U Y0 V Y1 ('2vuy', what QuickTime gives iMovie), and
  * 8_8_REV is VYUY422, Y0 U Y1 V.  So "8_8 UYVY" and "8_8_REV YUYV" must
  * read back orange (ff8000 within a step or two); the two mismatched
  * cases read luma as chroma and come out another color. */
